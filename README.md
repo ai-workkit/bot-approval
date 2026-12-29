@@ -15,7 +15,7 @@
 | 승인 문서 서명(ed25519) | 없음 | 이 저장소 |
 | 쓰기 열쇠 보관과 실행, readback | 이 저장소 핸들러 | `bot-guard` 실행기 |
 
-- 기존 핸들러(`ipblock` 등)는 `bot-guard`에 같은 동작이 생기면 옮기거나 지운다(`bot-loop/bot-guard#20`)
+- 기존 핸들러(`ipblock` 등)는 `bot-guard`에 같은 동작이 생기면 옮기거나 지운다(`ai-workkit/bot-guard#20`)
 - 기록 형식과 제안 형식(`{action, target, reason}`)은 `bot-record` 저장소를 따른다
 
 ## 게이트가 지키는 것
@@ -66,7 +66,7 @@ Postgres는 여러 프로세스가 같은 상태를 쓸 때 고른다.
 
 - 표는 `migrations/`의 SQL을 마이그레이션 역할로 번호순으로 먼저 적용한다. 서비스는 DDL을 실행하지 않고, 표나 열(`0002_approval_card.sql`, `0003_approval_content_hash.sql`)이 없으면 `Open`이 실패한다
 - `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다
-- 열이나 표를 지우는 파일은 첫 SQL 앞에 `-- bot-migrate: contract after=<번호>`를 적는다. 없으면 배포 도구 `bot-migrate`가 적용을 거부한다([마이그레이션 계약](https://github.com/bot-loop/bot-deploy/blob/main/docs/design/tasks/dp-migrate.md))
+- 열이나 표를 지우는 파일은 첫 SQL 앞에 `-- bot-migrate: contract after=<번호>`를 적는다. 없으면 배포 도구 `bot-migrate`가 적용을 거부한다([마이그레이션 계약](https://github.com/ai-workkit/bot-deploy/blob/main/docs/design/tasks/dp-migrate.md))
 - 서비스 역할에 필요한 권한
 
 | 표 | 권한 |
@@ -134,13 +134,13 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | 액션 | `[{"action":"create_issue","version":"0123456789abcdef","description":"이슈를 만든다","risk":"medium","revert_kind":"action","revert_action":"close_issue","params":[{"name":"title","type":"string"}]}]` | `signature.NewActionDefs`. `bot-guard`가 고정한 정의와 값이 같아야 함 |
 | 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"]}}` | 액션 이름 집합이 액션 파일과 같음. `min_approvals` 1~16, `risk: high`면 2 이상 |
 | 사용자 | `{"T0001/U0001":"person:alice"}` | 값은 `person:<id>` |
-| 소유 팀 | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"bot-loop/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 저장소는 `<소유자>/<저장소>`, Jira는 프로젝트 키, 팀은 `team:<slug>`. 소유 팀마다 `team_members`에 한 명 이상 |
+| 소유 팀 | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 저장소는 `<소유자>/<저장소>`, Jira는 프로젝트 키, 팀은 `team:<slug>`. 소유 팀마다 `team_members`에 한 명 이상 |
 
 규칙, 사용자, 소유 팀 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 한다. 승인 문서의 승인자 규칙([docs/approval-v2.md](docs/approval-v2.md))과 같고, 어긋나면 시작하지 않는다.
 
 이슈 액션(`create_issue`, `close_issue`)은 규칙 파일의 `approvers`이면서 대상의 소유 팀 구성원인 사람만 승인하거나 거절한다.
 
-- 소유 팀을 찾는 순서는 `bot-loop/ontology`의 `docs/design/domain-ontology.md` 「Issue의 소유 팀」을 따른다. `jira_project_owners`는 그 문서의 `config.jira_project_owners`다
+- 소유 팀을 찾는 순서는 `ai-workkit/ontology`의 `docs/design/domain-ontology.md` 「Issue의 소유 팀」을 따른다. `jira_project_owners`는 그 문서의 `config.jira_project_owners`다
 - 어느 단계든 값이 없으면 `owner_unknown`으로 거부한다. 저장소 이름은 대소문자까지 같아야 한다
 - `close_issue`는 클릭할 때마다 온톨로지에서 `Issue` 객체를 읽어 소유 팀을 찾는다(`internal/proposalapi`). 주소, 키, CA는 제안 API와 같은 설정을 쓰고 형식은 [docs/gate-api.md](docs/gate-api.md) 「이슈 조회 API 응답 형식」이다
 - 온톨로지에 없는 이슈는 `owner_unknown`으로 거부한다. 응답이 없거나 형식이 틀리거나 신선도 목표를 넘긴(`stale`) 이슈는 `role_unavailable`이고 다시 누를 수 있다
@@ -153,9 +153,9 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 2인 승인이 필요하다
 - 사설·예약·너무 넓은 대역과 허용 목록 대역은 실행 직전에 거절한다
 - 차단 항목에는 만료를 반드시 넣는다
-- 만료 상한은 24시간이다. `bot-loop/ontology`의 `actions/block_ip.yaml`에 있는 `ttl` 상한(86400초)과 같다. `MaxTTL`로 더 낮출 수 있고 24시간을 넘기면 `ipblock.New`가 실패한다
-- `TestMaxTTL_MatchesDefinition`이 상한과 정의 사본(`ipblock/testdata/block_ip.yaml`)의 `ttl` 상한을 대조한다. CI는 `bot-loop/ontology` main의 정의로도 대조하고 값이 다르거나 정의를 받지 못하면 실패한다
-- 사본은 `bot-loop/ontology` 커밋 `bad483ed693ee09c0846a1deaf65b0d1320f8bd9`의 파일이다. 상한이 바뀌면 `maxTTL`, 사본, 이 커밋을 함께 바꾼다
+- 만료 상한은 24시간이다. `ai-workkit/ontology`의 `actions/block_ip.yaml`에 있는 `ttl` 상한(86400초)과 같다. `MaxTTL`로 더 낮출 수 있고 24시간을 넘기면 `ipblock.New`가 실패한다
+- `TestMaxTTL_MatchesDefinition`이 상한과 정의 사본(`ipblock/testdata/block_ip.yaml`)의 `ttl` 상한을 대조한다. CI는 `ai-workkit/ontology` main의 정의로도 대조하고 값이 다르거나 정의를 받지 못하면 실패한다
+- 사본은 `ai-workkit/ontology` 커밋 `bad483ed693ee09c0846a1deaf65b0d1320f8bd9`의 파일이다. 상한이 바뀌면 `maxTTL`, 사본, 이 커밋을 함께 바꾼다
 - `ipblock.Run`을 직접 불러도 TTL이 0 이하이거나 24시간을 넘으면 목록에 넣지 않고 오류를 돌려준다
 - 넣은 뒤 `Blocklist.List`로 다시 읽어 확인한다(readback)
 - 같은 대역에 만료가 요청보다 늦은 항목이 있으면 확인 실패다. 다른 승인으로 들어간 차단일 수 있어 기존 항목의 만료는 줄이지 않는다
@@ -243,10 +243,10 @@ gate := approval.New(store, nil).WithRecorder(rec)
 
 ## 승인 문서 서명
 
-`signature.Signer`가 승인 수가 찬 제안에 ed25519로 서명한 승인 문서(봉투) v2를 낸다(`bot-loop/bot-approval#12`). `bot-guard`와 같은 형식이고, 필드 규칙·발급·검증·키 교체는 [docs/approval-v2.md](docs/approval-v2.md)에 적는다.
+`signature.Signer`가 승인 수가 찬 제안에 ed25519로 서명한 승인 문서(봉투) v2를 낸다(`ai-workkit/bot-approval#12`). `bot-guard`와 같은 형식이고, 필드 규칙·발급·검증·키 교체는 [docs/approval-v2.md](docs/approval-v2.md)에 적는다.
 
 - 봉투: `{"v":2,"key_id":...,"payload":<base64url 무패딩>,"sig":<base64url 무패딩 64바이트>}`, 16384바이트 이하
-- 서명 대상: `"bot-loop/approval/v2\0"` + payload 바이트 그대로
+- 서명 대상: `"ai-workkit/approval/v2\0"` + payload 바이트 그대로
 - payload 필드 15개: 제안 필드와 승인자·시각·nonce·traceparent에 `action_type_version`, `params`, `attachments`, `card_template`, `card_sha256`
 - v1 문서는 발급하지도 받지도 않는다
 
@@ -272,7 +272,7 @@ res, err := gate.ApproveCard(ctx, id, approver, currentSHA, cardSHA256) // 승�
 서명 키:
 
 - 시드(32바이트)는 파일(`signature.SeedFromFile`, 권한 0600이 아니면 거부)이나 환경 변수(`signature.SeedFromEnv`)로 받는다. 형식은 16진 64자 또는 base64url 무패딩 43자
-- 키 값은 로그·오류 문구·`%v` 출력에 넣지 않는다. 키 보관 위치는 `bot-loop/bot-guard#9` 결정을 따른다
+- 키 값은 로그·오류 문구·`%v` 출력에 넣지 않는다. 키 보관 위치는 `ai-workkit/bot-guard#9` 결정을 따른다
 - 키 생성·저장 코드는 없다
 
 공개 키 배포:
@@ -293,8 +293,8 @@ public_key = "<base64url 무패딩 32바이트>"
 
 테스트 벡터:
 
-- `signature/testdata/vectors.json`은 `bot-loop/bot-guard` main `dda0bc6439a279ff37c7ed2e307acc9769e2e7ec`의 `testdata/approval/v2/vectors.json` 사본이다. SHA-256 `9558410af91c61d05642110c5f7a0d3eace39fbbb0789360f78632ddba3eaa46`
-- 원본이 바뀌면 사본과 위 커밋, SHA-256을 함께 바꾼다
+- `signature/testdata/vectors.json`은 `ai-workkit/bot-guard#96`의 `testdata/approval/v2/vectors.json` 사본이다. SHA-256 `defef158a0fc4987427eeceb2471f77af6153cac650ea49b9fe1272310d0e3f5`
+- 원본이 바뀌면 사본과 위 출처, SHA-256을 함께 바꾼다
 - `TestVectors_ByteForByte`는 같은 payload에서 봉투가 바이트까지 같은지, `TestVectors_VerifyCodes`는 검증 결과 코드가, `TestVectors_CardCanonical`은 카드 정규 표현과 해시가 같은지 본다
 - 테스트 키는 RFC 8032 7.1 TEST 1 공개 시험 키다. 실제 키가 아니다
 
@@ -306,7 +306,7 @@ go vet -tags integration ./...
 golangci-lint run --build-tags=integration
 go test -race -tags integration ./...
 tests/migrations.sh
-curl -fsSL -o /tmp/block_ip.yaml https://raw.githubusercontent.com/bot-loop/ontology/main/actions/block_ip.yaml
+curl -fsSL -o /tmp/block_ip.yaml https://raw.githubusercontent.com/ai-workkit/ontology/main/actions/block_ip.yaml
 BLOCK_IP_DEFINITION=/tmp/block_ip.yaml go test -count=1 ./ipblock
 ```
 

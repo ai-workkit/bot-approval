@@ -16,8 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/bot-loop/bot-approval/reqauth"
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/reqauth"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 const (

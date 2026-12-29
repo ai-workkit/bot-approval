@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/approval/sqlitestore"
-	"github.com/bot-loop/bot-approval/approval/storetest"
-	"github.com/bot-loop/bot-approval/reqauth"
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval/sqlitestore"
+	"github.com/ai-workkit/bot-approval/approval/storetest"
+	"github.com/ai-workkit/bot-approval/reqauth"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 const (
@@ -151,7 +151,7 @@ func newFixture(t *testing.T, edit ...func(*Deps)) *fixture {
 		log:      &bytes.Buffer{},
 		now:      t0,
 		version:  "0123456789abcdef",
-		params:   issueParams("github", "bot-loop/bot-guard"),
+		params:   issueParams("github", "ai-workkit/bot-guard"),
 	}
 	callers := map[string][]reqauth.Key{}
 	for caller, pair := range map[string]string{CallerOntology: "0b", CallerRuntime: "0c"} {
@@ -201,7 +201,7 @@ func issueParams(tracker, container string) signature.Params {
 // put은 원본에 제안을 넣는다.
 func (f *fixture) put(id string, edit func(*approval.Proposal)) {
 	p := approval.Proposal{
-		ID: id, Action: "create_issue", Target: "bot-loop/bot-guard", Reason: "secret-reason",
+		ID: id, Action: "create_issue", Target: "ai-workkit/bot-guard", Reason: "secret-reason",
 		RequestedBy: "person:carol", ExpiresAt: t0.Add(time.Hour),
 		TraceParent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
 	}
@@ -517,7 +517,7 @@ func TestInteractions_Outcomes(t *testing.T) {
 		{"저장소 읽기 오류", func(f *fixture) { f.store.get = errors.New("db") }, 503, errBody("store_unavailable")},
 		{"저장소 쓰기 오류", func(f *fixture) { f.store.add = errors.New("db") }, 503, errBody("store_unavailable")},
 		{"역할 확인 때 인자를 읽지 못함", func(f *fixture) { f.detailErr = errors.New("timeout") }, 503, errBody("role_unavailable")},
-		{"역할 확인 때 인자가 카드와 다름", func(f *fixture) { f.params = issueParams("jira", "bot-loop/bot-guard") }, 409, errBody("proposal_changed")},
+		{"역할 확인 때 인자가 카드와 다름", func(f *fixture) { f.params = issueParams("jira", "ai-workkit/bot-guard") }, 409, errBody("proposal_changed")},
 		{"선점 뒤 서명 실패", func(f *fixture) { f.detailErr, f.detailOK = errors.New("timeout"), 1 }, 200, outcome("failed", "sign_failed", 2, 2)},
 		{"전달 실패", func(f *fixture) { f.delivery.err = errors.New("disk") }, 200, outcome("failed", "delivery_failed", 2, 2)},
 		{"기한 지남", func(f *fixture) { f.now = t0.Add(2 * time.Hour) }, 200, outcome("refused", "expired", 1, 2)},

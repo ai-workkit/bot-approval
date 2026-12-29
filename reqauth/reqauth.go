@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	HeaderCaller    = "X-Bot-Loop-Caller"
-	HeaderTimestamp = "X-Bot-Loop-Timestamp"
-	HeaderSignature = "X-Bot-Loop-Signature"
-	Domain          = "bot-loop/request/v1\x00"
+	HeaderCaller    = "X-Ai-Workkit-Caller"
+	HeaderTimestamp = "X-Ai-Workkit-Timestamp"
+	HeaderSignature = "X-Ai-Workkit-Signature"
+	Domain          = "ai-workkit/request/v1\x00"
 	MaxSkew         = 5 * time.Minute
 )
 

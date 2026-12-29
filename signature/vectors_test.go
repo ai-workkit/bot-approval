@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 // 테스트 키는 RFC 8032 7.1 TEST 1의 공개 시험 키다. 실제 키가 아니다.
@@ -107,10 +107,10 @@ type wireEnvelope struct {
 	Sig     string `json:"sig"`
 }
 
-// 벡터 출처: bot-loop/bot-guard main dda0bc6439a279ff37c7ed2e307acc9769e2e7ec
+// 벡터 출처: ai-workkit/bot-guard#96
 // testdata/approval/v2/vectors.json의 사본.
-// SHA-256 9558410af91c61d05642110c5f7a0d3eace39fbbb0789360f78632ddba3eaa46
-// 원본이 바뀌면 사본, 위 값, README의 커밋·SHA-256을 함께 바꾼다.
+// SHA-256 defef158a0fc4987427eeceb2471f77af6153cac650ea49b9fe1272310d0e3f5
+// 원본이 바뀌면 사본, 위 값, README의 출처·SHA-256을 함께 바꾼다.
 func loadVectorFile(t testing.TB) vectorFile {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/vectors.json")

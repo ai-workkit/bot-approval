@@ -1,6 +1,6 @@
 # 승인 문서 v2 발급 계약
 
-이슈: `bot-loop/bot-approval#12`. 짝 작업: `bot-loop/bot-guard#24`. 결정: `bot-loop/ontology` `docs/decisions/0003-온톨로지-서비스.md` 「승인 문서 v2만 운영」
+이슈: `ai-workkit/bot-approval#12`. 짝 작업: `ai-workkit/bot-guard#24`. 결정: `ai-workkit/ontology` `docs/decisions/0003-온톨로지-서비스.md` 「승인 문서 v2만 운영」
 
 ## 목표
 
@@ -26,7 +26,7 @@
 {"v":2,"key_id":"bot-approval-2027-01","payload":"<base64url 무패딩>","sig":"<base64url 무패딩 64바이트>"}
 ```
 
-- 서명 대상: `"bot-loop/approval/v2\0"` + payload 바이트. 정규화하지 않는다
+- 서명 대상: `"ai-workkit/approval/v2\0"` + payload 바이트. 정규화하지 않는다
 - 봉투 전체는 16384바이트 이하. 16384는 통과, 16385는 거부
 - 봉투, payload, `attachments` 원소 모두 모르는 필드, 중복 키, 누락 필드, `null`, 뒤에 붙은 비공백 바이트를 거부한다. 키 이름은 대소문자를 구분한다
 - base64url은 무패딩만 받고 비정규 꼬리 비트는 거부한다
@@ -96,7 +96,7 @@
 ## 공개 인터페이스
 
 ```go
-const Domain = "bot-loop/approval/v2\x00"
+const Domain = "ai-workkit/approval/v2\x00"
 const Version = 2
 const MaxEnvelopeBytes = 16 * 1024
 
@@ -236,7 +236,7 @@ type VerifyError struct {
 - 원본은 `bot-guard` main의 `testdata/approval/v2/vectors.json`이다. 이 저장소의 `signature/testdata/vectors.json`은 바이트가 같은 사본이고 `signature/vectors_test.go`와 README에 가져온 커밋 SHA를 적는다
 - 원소 형식은 지금과 같다: `name`, `envelope`(문자열), `now`, `min_approvers`, `expect`
 - 두 구현 작업은 같은 단계라 원본이 늦을 수 있다. 그동안은 `bot-guard` 설계 문서 `docs/design/tasks/bg-v2.md`의 부록에서 꺼낸 파일로 개발하고, PR은 원본이 main에 들어온 뒤 그 사본으로 바꿔 병합한다. 이 저장소에서 벡터 파일을 따로 만들지 않는다
-- 이 계약이 확인한 파일은 31개이고 SHA-256은 `8ebc20ab20ab541f1610c4c59531378fee004d43c610e628339025fe6de9e6d4`다. 원본이 다르면 아래 표와 대조하고, 이름이 빠지거나 기대값이 다르면 멈추고 두 이슈에 적는다
+- 이 계약이 확인한 파일은 31개이고 SHA-256은 `3b44b10c20190b3fefa0af231c5f7f91b9e1ab782c05eafeb432ca97cdbe0390`다. 원본이 다르면 아래 표와 대조하고, 이름이 빠지거나 기대값이 다르면 멈추고 두 이슈에 적는다
 - 시드는 RFC 8032 7.1 TEST 1의 공개 테스트 키(https://www.rfc-editor.org/rfc/rfc8032#section-7.1), `key_id`는 `bot-approval-test`, `max_ttl_secs` 86400, `clock_skew_secs` 60. ed25519는 결정적이라 payload 바이트가 같으면 `sig`도 같다
 
 ### 통과 벡터
@@ -246,43 +246,43 @@ type VerifyError struct {
 `정상 1명` (`now` 1800000010, `min_approvers` 1)
 
 ```text
-{"proposal_id":"prop-0001","action":"create_issue","target":"bot-loop/bot-guard","reason":"vector","bound_sha":"","approvers":["alice"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{},"attachments":[]}
-sig WqEVnYFEzoMcmib8Prbu-MZdaF5e5orcxWZ4NZm-23VCySGahlQLXOgnsUqP3mENZStunw8XZw0n-PU3Y4L_DA
+{"proposal_id":"prop-0001","action":"create_issue","target":"ai-workkit/bot-guard","reason":"vector","bound_sha":"","approvers":["alice"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{},"attachments":[]}
+sig 5AHR9XbP4kiT3OScRe1uSCk-_0ZcA_xX8eEK_tQKrVkgoHecOrhcvjDvZspik__INnTP2qnaCItAY5rSSXDrBg
 ```
 
 `정상 2명` (`now` 1800000010, `min_approvers` 2)
 
 ```text
-{"proposal_id":"prop-0001","action":"create_issue","target":"bot-loop/bot-guard","reason":"vector","bound_sha":"","approvers":["alice","bob"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{},"attachments":[]}
-sig Nad_0QWVUBnFFEMksr8GBvVpVlSVCsaRwomVpq1OHCXDRcT2kbeEKOx_nAOonOEbx57OmuOL0VUQ3DAramu5Cg
+{"proposal_id":"prop-0001","action":"create_issue","target":"ai-workkit/bot-guard","reason":"vector","bound_sha":"","approvers":["alice","bob"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{},"attachments":[]}
+sig Pf_Vf7S2QkW95qPjp1W5TzBgt4vKh2-lb8X21bzQZVYYQ-YWos93Mpkrp6mHj0uldpMyWBdX_JVwOppEuTuYDg
 ```
 
 `params 정의 순서` (`now` 1800000010, `min_approvers` 2)
 
 ```text
 {"proposal_id":"prop-0001","action":"block_ip","target":"203.0.113.0/24","reason":"vector","bound_sha":"","approvers":["alice","bob"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{"cidr":"203.0.113.0/24","ttl":86400,"gateway":"gw-1","evidence":"alert:42"},"attachments":[]}
-sig hUEkwjEdupjSJykFCeOt8th1983Pxnvfw1UrGmsMXCn3BNGBATXGj0FQ91n69i-IzuV9CXIW1Q88eClHrrqSBg
+sig Jwh8J_hKzFQQu9PrZ-nf-4RbArw7964bXjbNNzT924jHsNFF17LewK2qqEnLqsGvEmcNw3sUk1g7DrtUdYTuAg
 ```
 
 `params 정수 경계` (`now` 1800000010, `min_approvers` 1)
 
 ```text
-{"proposal_id":"prop-0001","action":"create_issue","target":"bot-loop/bot-guard","reason":"vector","bound_sha":"","approvers":["alice"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{"zero":0,"max":9007199254740991,"min":-9007199254740991},"attachments":[]}
-sig xefyq6bUUN7775gOlhfIlbJjYjLNZMabP_QJxYrSH6yIC8eT5tVCAmJqXG8bYtElDUSG8Iwfpz026b3E6sYAAw
+{"proposal_id":"prop-0001","action":"create_issue","target":"ai-workkit/bot-guard","reason":"vector","bound_sha":"","approvers":["alice"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{"zero":0,"max":9007199254740991,"min":-9007199254740991},"attachments":[]}
+sig Jfpj3rf9_dIOpOvWEE79ZJ1xJ5kGNEeaNikuk4VSXSA-j172lov-34dhwbg2ANX73YLHgg7fzp7fDBX0g6TJDQ
 ```
 
 `문자열 이스케이프` (`now` 1800000010, `min_approvers` 1)
 
 ```text
-{"proposal_id":"prop-0001","action":"create_issue","target":"bot-loop/bot-guard","reason":"한글 <b>&\"\\/\n\t<U+2028><U+007F>\u0001","bound_sha":"","approvers":["alice"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{"title":"a<b>&c","body":"첫 줄\n둘째 줄"},"attachments":[]}
-sig jkQssNvYjieQ0lyupwjgDkryMxaz3xLq8DU-P99WeXuTu53u48lHQm6ICCqRkFX-gJ93yk0CS-xSvb2gsUcoCA
+{"proposal_id":"prop-0001","action":"create_issue","target":"ai-workkit/bot-guard","reason":"한글 <b>&\"\\/\n\t<U+2028><U+007F>\u0001","bound_sha":"","approvers":["alice"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{"title":"a<b>&c","body":"첫 줄\n둘째 줄"},"attachments":[]}
+sig -oYqNYT4fAY7ALkcDhizgmtObpWZxZjIIAqFERHxMD47VLHAVpEVH0mdEVtYzPLlbSOaD6jTn3KGk-iTeUhTAA
 ```
 
 `정책 승인과 첨부` (`now` 1800000010, `min_approvers` 1)
 
 ```text
-{"proposal_id":"prop-0001","action":"post_review_comment","target":"pr:bot-loop/bot-guard#24","reason":"vector","bound_sha":"0123456789abcdef0123456789abcdef01234567","approvers":["policy:post_review_comment@0123456789abcdef"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{"pr":"pr:bot-loop/bot-guard#24","head_sha":"0123456789abcdef0123456789abcdef01234567","comments":"comments.json","summary":"요약"},"attachments":[{"name":"comments.json","sha256":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945","size":2}]}
-sig ybI5Gi0JLWQmYsjRSPAmhKnC6wFzw-QaV5UKv0xcnRwrWJXy6k4xq8G6pkk8KP0RvHFYGEEB_cE9kznHN5b5Dg
+{"proposal_id":"prop-0001","action":"post_review_comment","target":"pr:ai-workkit/bot-guard#24","reason":"vector","bound_sha":"0123456789abcdef0123456789abcdef01234567","approvers":["policy:post_review_comment@0123456789abcdef"],"approved_at":1800000000,"expires_at":1800003600,"nonce":"00112233445566778899aabbccddeeff","traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","action_type_version":"0123456789abcdef","params":{"pr":"pr:ai-workkit/bot-guard#24","head_sha":"0123456789abcdef0123456789abcdef01234567","comments":"comments.json","summary":"요약"},"attachments":[{"name":"comments.json","sha256":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945","size":2}]}
+sig VZqijs6R3uShH5JsTF5EgGegBrbei-qdwhV1q3EZBrHk0ZzxkZKd14ZVlS_oDT9GnGcbSEn3xDLgpmhrelrNAw
 ```
 
 - `params 정의 순서`는 `ttl`이 `gateway`보다 앞이라 이름순으로 정렬하면 바이트가 달라진다
@@ -391,7 +391,7 @@ cmp signature/testdata/vectors.json <bot-guard clone>/testdata/approval/v2/vecto
 
 ## 확인 못 한 것
 
-- `bot-guard` 설계 PR(`bot-loop/bot-guard#27`)의 병합본. 작성 시점에는 열려 있었다. 병합본의 형식이 다르면 두 이슈에서 맞춘 뒤 구현한다
+- `bot-guard` 설계 PR(`ai-workkit/bot-guard#27`)의 병합본. 작성 시점에는 열려 있었다. 병합본의 형식이 다르면 두 이슈에서 맞춘 뒤 구현한다
 - 발급 쪽 길이 검사와 `IssuePolicy`의 동작. 시제품은 17030바이트 봉투가 `too_large`로 거부되는 것만 봤다
 - 약한 ed25519 공개 키 거부. Rust 쪽은 설정 단계에서 막지만 Go 표준 `crypto/ed25519`에는 그 검사 함수가 없다. `VerifierConfig.Keys`에는 `approval-pubkey`가 출력한 키만 넣는다
 - 실제 액션 유형 정의에서 만든 `ActionDetail`과의 연결. 정의 읽기 작업에서 확인한다

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 var cardDef = ActionDef{
@@ -19,7 +19,7 @@ var cardDef = ActionDef{
 
 func cardInput() CardInput {
 	return CardInput{
-		Target: "bot-loop/bot-guard", Reason: "vector",
+		Target: "ai-workkit/bot-guard", Reason: "vector",
 		Params: Params{StringParam("title", "느린 엔드포인트"), ListParam("labels", "p1", "bug")},
 	}
 }
@@ -49,7 +49,7 @@ func TestCard_SameInputSameHash(t *testing.T) {
 	for name, mutate := range map[string]func(*CardInput){
 		"값":     func(in *CardInput) { in.Params[0] = StringParam("title", "다른 값") },
 		"배열 순서": func(in *CardInput) { in.Params[1] = ListParam("labels", "bug", "p1") },
-		"대상":    func(in *CardInput) { in.Target = "bot-loop/ontology" },
+		"대상":    func(in *CardInput) { in.Target = "ai-workkit/ontology" },
 		"reason": func(in *CardInput) {
 			in.Reason = "other"
 		},

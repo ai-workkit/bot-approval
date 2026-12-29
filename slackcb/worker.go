@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 // Worker는 큐에서 꺼낸 클릭을 게이트에 넘긴다.

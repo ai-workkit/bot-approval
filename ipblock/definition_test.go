@@ -8,7 +8,7 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// testdata/block_ip.yaml은 bot-loop/ontology actions/block_ip.yaml의 사본이다.
+// testdata/block_ip.yaml은 ai-workkit/ontology actions/block_ip.yaml의 사본이다.
 // CI는 BLOCK_IP_DEFINITION으로 ontology main의 파일을 넘겨 같은 대조를 한 번 더 한다.
 func TestMaxTTL_MatchesDefinition(t *testing.T) {
 	path := "testdata/block_ip.yaml"

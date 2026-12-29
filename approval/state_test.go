@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/approval/sqlitestore"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval/sqlitestore"
 )
 
 var (
@@ -90,14 +90,14 @@ func (f *fixture) untouched(t *testing.T) {
 
 func TestContentSHA256_Golden(t *testing.T) {
 	p := approval.Proposal{
-		ID: "prop-0001", Action: "create_issue", Target: "bot-loop/bot-guard", Reason: "느린 엔드포인트 <b>",
+		ID: "prop-0001", Action: "create_issue", Target: "ai-workkit/bot-guard", Reason: "느린 엔드포인트 <b>",
 		RequestedBy: "person:alice", TraceParent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
 	}
 	got, err := p.ContentSHA256()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "38cf31cbd0c51ef892237a314d3d07f57362cc7242322bfd4fd53075575dca10"; got != want {
+	if want := "25da9b922193b073564657e3dfb2d2bb8176021cf8455d7e9f0b846bcb121d4c"; got != want {
 		t.Fatalf("%s, 기대 %s", got, want)
 	}
 }

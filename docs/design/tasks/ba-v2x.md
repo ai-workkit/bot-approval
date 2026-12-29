@@ -1,7 +1,7 @@
 # 승인 문서 v2 발급 보강과 승인 카드 계약 (v2x)
 
-- 이슈: #12. 검증 쪽: `bot-loop/bot-guard#24`
-- 형식의 원본: `bot-loop/bot-guard` `docs/design/tasks/bg-v2x.md`. payload 필드, 배열 규칙, 카드 정규 표현과 해시, 검사 순서와 오류 코드, 공유 벡터는 그 문서를 따르고 여기에 복사하지 않음. 둘이 어긋나면 원본이 맞음
+- 이슈: #12. 검증 쪽: `ai-workkit/bot-guard#24`
+- 형식의 원본: `ai-workkit/bot-guard` `docs/design/tasks/bg-v2x.md`. payload 필드, 배열 규칙, 카드 정규 표현과 해시, 검사 순서와 오류 코드, 공유 벡터는 그 문서를 따르고 여기에 복사하지 않음. 둘이 어긋나면 원본이 맞음
 - 기준: `docs/design/tasks/ba-v2.md`와 main d99d4cf. 이 문서에 적지 않은 발급·검증 규칙은 `ba-v2.md` 그대로
 - 대상 작업: `ba.v2x.impl`. `bg.v2x.impl`이 main에 병합된 뒤 시작
 
@@ -48,7 +48,7 @@ type Payload struct {
 }
 
 const CardTemplate = 1
-const CardDomain = "bot-loop/approval-card\x00"
+const CardDomain = "ai-workkit/approval-card\x00"
 
 type ParamDef struct{ Name, Type string }
 type ActionDef struct {
@@ -177,7 +177,7 @@ func ParseButtonValue(value string) (cardSHA256, proposalID string, err error)
 설명: 이슈를 만든다
 위험도: medium
 되돌리기: 가능(액션 close_issue)
-대상: bot-loop/bot-guard
+대상: ai-workkit/bot-guard
 커밋: <bound_sha. 비어 있으면 줄 없음>
 정의 버전: 0123456789abcdef
 title: 느린 엔드포인트

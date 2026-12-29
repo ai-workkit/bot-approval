@@ -10,7 +10,7 @@ import (
 
 func validPayload() Payload {
 	return Payload{
-		ProposalID: "prop-0001", Action: "create_issue", Target: "bot-loop/bot-guard", Reason: "vector",
+		ProposalID: "prop-0001", Action: "create_issue", Target: "ai-workkit/bot-guard", Reason: "vector",
 		Approvers: []string{"alice"}, ApprovedAt: 1800000000, ExpiresAt: 1800003600,
 		Nonce:             "00112233445566778899aabbccddeeff",
 		TraceParent:       "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 const (
@@ -19,7 +19,7 @@ const (
 	rulesJSON = `{"create_issue":{"min_approvals":2,"approvers":["person:alice","person:bob","person:carol"]},` +
 		`"block_ip":{"min_approvals":2,"approvers":["person:alice","person:bob"]}}`
 	usersJSON  = `{"T0001/U0001":"person:alice","T0001/U0002":"person:bob","T0001/U0003":"person:carol","T0001/U0004":"person:dave"}`
-	ownersJSON = `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"bot-loop/bot-guard":"team:devex","bot-loop/other":"team:other"},` +
+	ownersJSON = `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex","ai-workkit/other":"team:other"},` +
 		`"team_members":{"team:devex":["person:alice","person:bob","person:carol","person:dave"],"team:other":["person:dave"]}}`
 )
 

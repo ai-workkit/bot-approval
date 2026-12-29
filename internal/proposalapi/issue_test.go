@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/internal/service"
-	"github.com/bot-loop/bot-approval/reqauth"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/internal/service"
+	"github.com/ai-workkit/bot-approval/reqauth"
 )
 
-const goodIssue = `{"id":"issue:I_kwDO-1=","tracker":"github","key":"bot-loop/bot-guard#1","repo":"bot-loop/bot-guard","stale":false,"title":"제목"}`
+const goodIssue = `{"id":"issue:I_kwDO-1=","tracker":"github","key":"ai-workkit/bot-guard#1","repo":"ai-workkit/bot-guard","stale":false,"title":"제목"}`
 
 func TestIssue_SignsAndReads(t *testing.T) {
 	var caller, path string
@@ -29,7 +29,7 @@ func TestIssue_SignsAndReads(t *testing.T) {
 	if verifyErr != nil || caller != "approval" || path != "GET /v1/issues/issue:I_kwDO-1=" {
 		t.Fatalf("요청: %q %q %v", path, caller, verifyErr)
 	}
-	if want := (service.Issue{Tracker: "github", Key: "bot-loop/bot-guard#1", Repo: "bot-loop/bot-guard"}); got != want {
+	if want := (service.Issue{Tracker: "github", Key: "ai-workkit/bot-guard#1", Repo: "ai-workkit/bot-guard"}); got != want {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -52,14 +52,14 @@ func TestIssue_Refuses(t *testing.T) {
 		"서버 오류":   {500, "secret-marker", false},
 		"인증 거부":   {401, goodIssue, false},
 		"다른 ID":   {200, rep("I_kwDO-1=", "I_2"), false},
-		"중복 키":    {200, rep(`"repo":`, `"repo":"bot-loop/other","repo":`), false},
+		"중복 키":    {200, rep(`"repo":`, `"repo":"ai-workkit/other","repo":`), false},
 		"낡은 이슈":   {200, rep(`"stale":false`, `"stale":true`), false},
 		"JSON 아님": {200, "<html>secret-marker</html>", false},
 		"상한 초과":   {200, goodIssue + strings.Repeat(" ", maxBodyBytes), false},
 		// 필요한 필드를 다 읽은 뒤에 난 디코드 오류. 필드 누락 검사로는 걸러지지 않는다.
 		"stale이 문자열": {200, rep(`"stale":false`, `"stale":"true"`), false},
 		"뒤에 온 stale": {200, rep(`"title":"제목"`, `"stale":true`), false},
-		"뒤에 온 repo":  {200, rep(`"title":"제목"`, `"repo":"bot-loop/other"`), false},
+		"뒤에 온 repo":  {200, rep(`"title":"제목"`, `"repo":"ai-workkit/other"`), false},
 		"잘린 JSON":    {200, strings.TrimSuffix(goodIssue, "}"), false},
 		"JSON 뒤 글자":  {200, goodIssue + "x", false},
 	}

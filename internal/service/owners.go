@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 // 온톨로지 정의에서 role_scope가 target_owner인 이슈 액션이다. 대상의 소유 팀 구성원만 승인할 수 있다.

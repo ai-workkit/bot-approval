@@ -2,7 +2,7 @@
 //
 // 형식은 bot-guard 검증기와 같고 docs/approval-v2.md에 적는다.
 //   - 봉투: {"v":2,"key_id":...,"payload":<base64url 무패딩>,"sig":<base64url 무패딩 64바이트>}
-//   - 서명 대상: "bot-loop/approval/v2\0" + payload 바이트. 정규화 JSON이 아니라 payload 바이트 그대로에 서명한다.
+//   - 서명 대상: "ai-workkit/approval/v2\0" + payload 바이트. 정규화 JSON이 아니라 payload 바이트 그대로에 서명한다.
 //   - 시각은 Unix 초 정수(UTC)
 //
 // 제안 해시 필드는 두지 않는다. 제안 필드 전체가 서명된 payload 안에 있다.
@@ -20,11 +20,11 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 // Domain은 서명 대상 앞에 붙는 도메인 접두사다. 다른 용도의 서명을 승인으로 재사용하지 못하게 한다.
-const Domain = "bot-loop/approval/v2\x00"
+const Domain = "ai-workkit/approval/v2\x00"
 
 // Version은 봉투 형식 버전이다.
 const Version = 2

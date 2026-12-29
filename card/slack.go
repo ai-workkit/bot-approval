@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 const (

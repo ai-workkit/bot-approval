@@ -15,7 +15,7 @@ import (
 const CardTemplate = 1
 
 // CardDomain은 카드 해시 앞에 붙는 도메인 접두사다.
-const CardDomain = "bot-loop/approval-card\x00"
+const CardDomain = "ai-workkit/approval-card\x00"
 
 var (
 	ErrCard      = errors.New("카드를 만들 수 없는 파라미터")

@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"regexp"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/internal/service"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/internal/service"
 )
 
 // issueIDRE는 온톨로지 Issue 객체의 ID다. 뒤는 GitHub node_id나 Jira 이슈의 숫자 ID다. 요청 경로에 들어간다.

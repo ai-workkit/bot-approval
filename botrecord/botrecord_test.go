@@ -13,8 +13,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-record/record"
 )
 
 const (

@@ -20,9 +20,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/approval/storetest"
-	"github.com/bot-loop/bot-approval/internal/pgtest"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval/storetest"
+	"github.com/ai-workkit/bot-approval/internal/pgtest"
 )
 
 var (
