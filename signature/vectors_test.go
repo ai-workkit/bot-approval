@@ -107,7 +107,7 @@ type wireEnvelope struct {
 	Sig     string `json:"sig"`
 }
 
-// 벡터 출처: ai-workkit/bot-guard#96
+// 벡터 출처: ai-workkit/bot-guard 커밋 f094ae42a511390b9c3e1a2ca864363baf82dffd
 // testdata/approval/v2/vectors.json의 사본.
 // SHA-256 defef158a0fc4987427eeceb2471f77af6153cac650ea49b9fe1272310d0e3f5
 // 원본이 바뀌면 사본, 위 값, README의 출처·SHA-256을 함께 바꾼다.

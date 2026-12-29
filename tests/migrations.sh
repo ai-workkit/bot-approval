@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-tool=github.com/bot-loop/bot-deploy/tools/migrate@638a7559a1806368f738dcd1f1d414155fbb47aa
+tool=github.com/ai-workkit/bot-deploy/tools/migrate@94d6b9eacbe8180d4015c5db5120a6eb1a2df5a8
 tmp=$(mktemp -d)
 db=
 cleanup() {
@@ -38,10 +38,12 @@ for file in server.key server.crt; do
   # shellcheck disable=SC2016 # PGDATA는 컨테이너의 값
   docker exec -i -u postgres "$db" sh -c 'umask 077; cat >"$PGDATA/$1"' sh "$file" <"$tmp/$file"
 done
-# 마이그레이션 역할은 superuser가 아닌 DB 소유자. 나머지 둘은 도구가 권한을 주는 서비스 역할
+# 마이그레이션 역할은 superuser가 아닌 DB 소유자. 나머지는 도구가 권한을 주거나 거두는 서비스 역할
 sql -c "ALTER SYSTEM SET ssl = on" -c "SELECT pg_reload_conf()" \
   -c "CREATE ROLE runtime LOGIN PASSWORD 'runtime'" \
-  -c "CREATE ROLE bot_approval" -c "CREATE ROLE bot_runtime" >/dev/null
+  -c "CREATE ROLE bot_approval" -c "CREATE ROLE bot_runtime" \
+  -c "CREATE ROLE bot_gateway" -c "CREATE ROLE bot_dispatcher" \
+  -c "CREATE ROLE bot_worker" -c "CREATE ROLE bot_publisher" >/dev/null
 wait_for uses_tls
 
 printf runtime >"$tmp/password"
