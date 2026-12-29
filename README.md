@@ -293,7 +293,7 @@ public_key = "<base64url 무패딩 32바이트>"
 
 테스트 벡터:
 
-- `signature/testdata/vectors.json`은 `ai-workkit/bot-guard#96`의 `testdata/approval/v2/vectors.json` 사본이다. SHA-256 `defef158a0fc4987427eeceb2471f77af6153cac650ea49b9fe1272310d0e3f5`
+- `signature/testdata/vectors.json`은 `ai-workkit/bot-guard` 커밋 `f094ae42a511390b9c3e1a2ca864363baf82dffd`의 `testdata/approval/v2/vectors.json` 사본이다. SHA-256 `defef158a0fc4987427eeceb2471f77af6153cac650ea49b9fe1272310d0e3f5`
 - 원본이 바뀌면 사본과 위 출처, SHA-256을 함께 바꾼다
 - `TestVectors_ByteForByte`는 같은 payload에서 봉투가 바이트까지 같은지, `TestVectors_VerifyCodes`는 검증 결과 코드가, `TestVectors_CardCanonical`은 카드 정규 표현과 해시가 같은지 본다
 - 테스트 키는 RFC 8032 7.1 TEST 1 공개 시험 키다. 실제 키가 아니다
