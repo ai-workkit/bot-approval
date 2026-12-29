@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 var t0 = time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC)

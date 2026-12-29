@@ -10,11 +10,11 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/card"
-	"github.com/bot-loop/bot-approval/reqauth"
-	"github.com/bot-loop/bot-approval/signature"
-	"github.com/bot-loop/bot-approval/slackcb"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/card"
+	"github.com/ai-workkit/bot-approval/reqauth"
+	"github.com/ai-workkit/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/slackcb"
 )
 
 const (

@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 var def = signature.ActionDef{
@@ -28,7 +28,7 @@ var view = View{
 
 func input() signature.CardInput {
 	return signature.CardInput{
-		Target: "bot-loop/bot-guard", BoundSHA: strings.Repeat("a", 40), Reason: "p99가 늘었다",
+		Target: "ai-workkit/bot-guard", BoundSHA: strings.Repeat("a", 40), Reason: "p99가 늘었다",
 		Params: signature.Params{
 			signature.StringParam("title", "느린 엔드포인트"),
 			signature.StringParam("body", "첫 줄\n둘째 줄"),
@@ -121,7 +121,7 @@ func TestNew_GoldenTemplate1(t *testing.T) {
 				"설명: 이슈를 만든다",
 				"위험도: medium",
 				"되돌리기: 가능(액션 close_issue)",
-				"대상: bot-loop/bot-guard",
+				"대상: ai-workkit/bot-guard",
 				"커밋: "+strings.Repeat("a", 40),
 				"정의 버전: 0123456789abcdef",
 				"title: 느린 엔드포인트",

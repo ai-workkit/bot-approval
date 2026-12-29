@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/internal/service"
-	"github.com/bot-loop/bot-approval/reqauth"
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/internal/service"
+	"github.com/ai-workkit/bot-approval/reqauth"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 const (
@@ -40,7 +40,7 @@ const (
 	rulesJSON = `{"create_issue":{"min_approvals":2,"approvers":["person:alice","person:bob","person:carol","person:dave"]},` +
 		`"close_issue":{"min_approvals":2,"approvers":["person:alice","person:bob","person:carol","person:dave"]}}`
 	usersJSON  = `{"T0001/U0001":"person:alice","T0001/U0002":"person:bob","T0001/U0003":"person:carol","T0001/U0004":"person:dave"}`
-	ownersJSON = `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"bot-loop/bot-guard":"team:devex","bot-loop/other":"team:other"},` +
+	ownersJSON = `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex","ai-workkit/other":"team:other"},` +
 		`"team_members":{"team:devex":["person:alice","person:bob","person:carol","person:dave"],"team:other":["person:dave"]}}`
 
 	reasonMark = "reason-mark-7f3a"
@@ -158,10 +158,10 @@ func (h *harness) setReason(s string) {
 
 // originIssues는 가짜 온톨로지에 있는 이슈다. close-<이름> 제안이 issue:<이름>을 닫는다.
 var originIssues = map[string]string{
-	"owned": `{"id":"issue:owned","tracker":"github","key":"bot-loop/bot-guard#1","repo":"bot-loop/bot-guard","stale":false}`,
+	"owned": `{"id":"issue:owned","tracker":"github","key":"ai-workkit/bot-guard#1","repo":"ai-workkit/bot-guard","stale":false}`,
 	"jira":  `{"id":"issue:jira","tracker":"jira","key":"PROJ-12","repo":"","stale":false}`,
-	"other": `{"id":"issue:other","tracker":"github","key":"bot-loop/other#1","repo":"bot-loop/other","stale":false}`,
-	"stale": `{"id":"issue:stale","tracker":"github","key":"bot-loop/bot-guard#2","repo":"bot-loop/bot-guard","stale":true}`,
+	"other": `{"id":"issue:other","tracker":"github","key":"ai-workkit/other#1","repo":"ai-workkit/other","stale":false}`,
+	"stale": `{"id":"issue:stale","tracker":"github","key":"ai-workkit/bot-guard#2","repo":"ai-workkit/bot-guard","stale":true}`,
 }
 
 // serveOrigin은 가짜 제안 API와 이슈 조회 API다. 인자는 정의와 다른 순서로 준다.
@@ -190,7 +190,7 @@ func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.WriteString(w, `{"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"0123456789abcdef",`+
-		`"target":"bot-loop/bot-guard","params":{"labels":["p1"],"title":"`+paramMark+`","container":"bot-loop/bot-guard","tracker":"github"},"attachments":[],`+
+		`"target":"ai-workkit/bot-guard","params":{"labels":["p1"],"title":"`+paramMark+`","container":"ai-workkit/bot-guard","tracker":"github"},"attachments":[],`+
 		`"reason":"`+h.reason+`","bound_sha":"","requested_by":"bot:ops-board","on_behalf_of":"person:carol",`+
 		`"expires_at":`+strconv.FormatInt(h.expires, 10)+`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}`)
 }

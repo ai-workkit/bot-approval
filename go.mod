@@ -1,9 +1,9 @@
-module github.com/bot-loop/bot-approval
+module github.com/ai-workkit/bot-approval
 
 go 1.27
 
 require (
-	github.com/bot-loop/bot-record v0.1.1
+	github.com/ai-workkit/bot-record v0.1.2-0.20261229172504-e123192000be
 	github.com/jackc/pgx/v5 v5.13.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 func policyRecord(mutate ...func(*approval.Record)) approval.Record {

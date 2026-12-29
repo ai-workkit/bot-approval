@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 // 소유 팀을 못 찾은 이슈 생성은 규칙 파일의 승인자가 눌러도 승인되지 않는다.
@@ -15,14 +15,14 @@ func TestInteractions_IssueOwner(t *testing.T) {
 		name, tracker, container, target string
 		want                             string // 비면 승인됨
 	}{
-		{"소유 팀이 있는 저장소", "github", "bot-loop/bot-guard", "", ""},
+		{"소유 팀이 있는 저장소", "github", "ai-workkit/bot-guard", "", ""},
 		{"소유 팀이 있는 Jira 프로젝트", "jira", "PROJ", "", ""},
-		{"repo_owned_by가 없는 저장소", "github", "bot-loop/unowned", "", "owner_unknown"},
+		{"repo_owned_by가 없는 저장소", "github", "ai-workkit/unowned", "", "owner_unknown"},
 		{"설정에 없는 Jira 프로젝트", "jira", "NOPE", "", "owner_unknown"},
-		{"다른 트래커의 표에만 있음", "jira", "bot-loop/bot-guard", "", "owner_unknown"},
-		{"모르는 트래커", "gitlab", "bot-loop/bot-guard", "", "owner_unknown"},
-		{"대상과 container가 다름", "github", "bot-loop/unowned", "bot-loop/bot-guard", "owner_unknown"},
-		{"다른 팀의 저장소", "github", "bot-loop/other", "", "not_allowed"},
+		{"다른 트래커의 표에만 있음", "jira", "ai-workkit/bot-guard", "", "owner_unknown"},
+		{"모르는 트래커", "gitlab", "ai-workkit/bot-guard", "", "owner_unknown"},
+		{"대상과 container가 다름", "github", "ai-workkit/unowned", "ai-workkit/bot-guard", "owner_unknown"},
+		{"다른 팀의 저장소", "github", "ai-workkit/other", "", "not_allowed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,8 +55,8 @@ func TestInteractions_IssueOwnerWithOtherRoles(t *testing.T) {
 	f := newFixture(t, func(d *Deps) {
 		d.Roles = roleFunc(func(context.Context, approval.Proposal, string) error { return nil })
 	})
-	f.params = issueParams("github", "bot-loop/unowned")
-	f.put("prop-0001", func(p *approval.Proposal) { p.Target = "bot-loop/unowned" })
+	f.params = issueParams("github", "ai-workkit/unowned")
+	f.put("prop-0001", func(p *approval.Proposal) { p.Target = "ai-workkit/unowned" })
 	code, body := f.approve(alice, f.cardOf("prop-0001"))
 	want(t, code, body, 200, outcome("refused", "owner_unknown", 0, 2))
 }
@@ -78,13 +78,13 @@ func (m issueMap) Issue(_ context.Context, id string) (Issue, error) {
 
 func TestOwnerRoles_CloseIssue(t *testing.T) {
 	issues := issueMap{
-		"issue:1": {Tracker: "github", Key: "bot-loop/bot-guard#1", Repo: "bot-loop/bot-guard"},
-		"issue:2": {Tracker: "github", Key: "bot-loop/bot-guard#2"},
-		"issue:3": {Tracker: "github", Key: "bot-loop/unowned#3", Repo: "bot-loop/unowned"},
+		"issue:1": {Tracker: "github", Key: "ai-workkit/bot-guard#1", Repo: "ai-workkit/bot-guard"},
+		"issue:2": {Tracker: "github", Key: "ai-workkit/bot-guard#2"},
+		"issue:3": {Tracker: "github", Key: "ai-workkit/unowned#3", Repo: "ai-workkit/unowned"},
 		"issue:4": {Tracker: "jira", Key: "PROJ-12"},
 		"issue:5": {Tracker: "jira", Key: "NOPE-12"},
 		"issue:6": {Tracker: "jira", Key: "PROJ"},
-		"issue:7": {Tracker: "gitlab", Key: "PROJ-12", Repo: "bot-loop/bot-guard"},
+		"issue:7": {Tracker: "gitlab", Key: "PROJ-12", Repo: "ai-workkit/bot-guard"},
 	}
 	for _, tc := range []struct {
 		name, id, param string
@@ -146,7 +146,7 @@ func TestLoadFiles_Owners(t *testing.T) {
 		"모르는 필드":              {actionsJSON, rulesJSON, swap(t, ownersJSON, `{"jira`, `{"x":{},"jira`)},
 		"중복 키":                {actionsJSON, rulesJSON, swap(t, ownersJSON, `"PROJ":`, `"PROJ":"team:other","PROJ":`)},
 		"프로젝트 키 형식":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `"PROJ"`, `"PROJ-1"`)},
-		"저장소 이름 형식":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `"bot-loop/other"`, `"other"`)},
+		"저장소 이름 형식":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `"ai-workkit/other"`, `"other"`)},
 		"구성원이 없는 팀":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `"team:other":["person:dave"]`, `"team:other":[]`)},
 		"팀 이름 형식":             {actionsJSON, rulesJSON, swap(t, ownersJSON, `"team_members":{`, `"team_members":{"devex":["person:dave"],`)},
 		"사람이 아닌 구성원":          {actionsJSON, rulesJSON, swap(t, ownersJSON, `"person:dave"`, `"bot:ops"`)},

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 // Contents는 메모리 제안 원본이다.

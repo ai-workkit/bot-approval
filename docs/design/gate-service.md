@@ -5,7 +5,7 @@
 - 기준 코드: main 14f6387
 - 그대로 두는 계약: `docs/design/tasks/ba-v2.md`, `docs/design/tasks/ba-v2x.md`의 승인 문서 v2 형식, 카드 정규 표현, 서명 벡터. `signature` 패키지와 `signature/testdata/vectors.json`은 고치지 않음
 - 바꾸는 계약: `ba-v2x.md` 「`approval` 패키지」의 저장소 표. SQLite와 Postgres 구현이 상태만 담게 됨
-- 같이 읽을 것: `bot-loop/ontology` `docs/decisions/0003-온톨로지-서비스.md`, `bot-loop/bot-runtime` `docs/decisions/0002-공용-런타임.md`, `bot-loop/bot-deploy` `docs/decisions/0006-사내-로컬-동일-배포.md`
+- 같이 읽을 것: `ai-workkit/ontology` `docs/decisions/0003-온톨로지-서비스.md`, `ai-workkit/bot-runtime` `docs/decisions/0002-공용-런타임.md`, `ai-workkit/bot-deploy` `docs/decisions/0006-사내-로컬-동일-배포.md`
 
 ## 목표
 
@@ -118,7 +118,7 @@ var (
 
 ### 내용 해시
 
-- SHA-256(`"bot-loop/approval-proposal\0"` + JSON 문자열 배열), 소문자 16진 64자
+- SHA-256(`"ai-workkit/approval-proposal\0"` + JSON 문자열 배열), 소문자 16진 64자
 - 배열 순서: `[ID, Action, Target, Reason, RequestedBy, BoundSHA, TraceParent]`
 - 직렬화는 `encoding/json/v2`의 `json.Marshal([]string{...})`. 공백 없음, HTML 문자를 이스케이프하지 않음, 잘못된 UTF-8은 오류
 - 배열로 두는 이유: 이어 붙이면 `("ab","c")`와 `("a","bc")`가 같아짐
@@ -126,8 +126,8 @@ var (
 고정값(`TestContentSHA256_Golden`):
 
 ```text
-["prop-0001","create_issue","bot-loop/bot-guard","느린 엔드포인트 <b>","person:alice","","00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"]
-38cf31cbd0c51ef892237a314d3d07f57362cc7242322bfd4fd53075575dca10
+["prop-0001","create_issue","ai-workkit/bot-guard","느린 엔드포인트 <b>","person:alice","","00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"]
+25da9b922193b073564657e3dfb2d2bb8176021cf8455d7e9f0b846bcb121d4c
 ```
 
 ### 마이그레이션
@@ -305,8 +305,8 @@ Socket Mode 메시지에는 확인할 Slack 서명이 없음. Slack 문서는 �
 
 서명 규칙:
 
-- 머리글: `X-Bot-Loop-Caller`, `X-Bot-Loop-Timestamp`(Unix 초), `X-Bot-Loop-Signature`(`v1=<소문자 16진 64자>`). 각각 정확히 한 번
-- 서명 대상: `"bot-loop/request/v1\0"` + 호출자 + `\n` + 시각 + `\n` + 메서드 + `\n` + 요청 URI(경로와 질의) + `\n` + 본문 바이트
+- 머리글: `X-Ai-Workkit-Caller`, `X-Ai-Workkit-Timestamp`(Unix 초), `X-Ai-Workkit-Signature`(`v1=<소문자 16진 64자>`). 각각 정확히 한 번
+- 서명 대상: `"ai-workkit/request/v1\0"` + 호출자 + `\n` + 시각 + `\n` + 메서드 + `\n` + 요청 URI(경로와 질의) + `\n` + 본문 바이트
 - 키는 32바이트(16진 64자). 호출자마다 하나나 둘. 둘은 교체 기간에 씀
 - 시각은 앞뒤 300초까지. 비교는 `hmac.Equal`
 - 호출자마다 부를 수 있는 경로가 하나. `ontology`는 제안 접수, `runtime`은 버튼 전달
@@ -315,7 +315,7 @@ Socket Mode 메시지에는 확인할 Slack 서명이 없음. Slack 문서는 �
 고정값(`TestSign_Golden`): 키 `0b` 32번 반복, 호출자 `ontology`, 시각 `1800000000`, `POST /v1/proposals`, 본문 `{"proposal_id":"prop-0001"}`
 
 ```text
-v1=f3664c7f8674c8481cb04aaef20db9de438be42eb7081727ddda2595d289389f
+v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 ```
 
 키가 새면 생기는 일:
@@ -331,10 +331,10 @@ v1=f3664c7f8674c8481cb04aaef20db9de438be42eb7081727ddda2595d289389f
 
 ```go
 const (
-	HeaderCaller    = "X-Bot-Loop-Caller"
-	HeaderTimestamp = "X-Bot-Loop-Timestamp"
-	HeaderSignature = "X-Bot-Loop-Signature"
-	Domain          = "bot-loop/request/v1\x00"
+	HeaderCaller    = "X-Ai-Workkit-Caller"
+	HeaderTimestamp = "X-Ai-Workkit-Timestamp"
+	HeaderSignature = "X-Ai-Workkit-Signature"
+	Domain          = "ai-workkit/request/v1\x00"
 	MaxSkew         = 5 * time.Minute
 )
 
@@ -443,7 +443,7 @@ func (c *Client) Detail(rec approval.Record) (signature.ActionDetail, error)    
 
 ```json
 {"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"0123456789abcdef",
- "target":"bot-loop/bot-guard","params":{"title":"느린 엔드포인트","labels":["p1"]},"attachments":[],
+ "target":"ai-workkit/bot-guard","params":{"title":"느린 엔드포인트","labels":["p1"]},"attachments":[],
  "reason":"p95 3초","bound_sha":"","requested_by":"bot:ops-board","on_behalf_of":"person:alice",
  "expires_at":1800003600,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
 ```
@@ -488,7 +488,7 @@ type Handler struct {
 
 - 게이트의 승인과 거절이 같은 함수로 판단함. `Roles`가 있으면 `CheckApprover`, 없으면 지금의 `Approvers`. 둘 다 없으면 `ErrNotAllowed`
 - 이슈 대상의 소유 팀(#30): `create_issue`, `close_issue`는 위 판단에 더해 대상의 소유 팀 구성원인지도 봄(`internal/service/owners.go`의 `ownerRoles`)
-  - 찾는 순서는 `bot-loop/ontology` `docs/design/domain-ontology.md` 「Issue의 소유 팀」. 값이 없으면 `ErrOwnerUnknown`(`ErrNotAllowed`를 감쌈, 코드 `owner_unknown`)
+  - 찾는 순서는 `ai-workkit/ontology` `docs/design/domain-ontology.md` 「Issue의 소유 팀」. 값이 없으면 `ErrOwnerUnknown`(`ErrNotAllowed`를 감쌈, 코드 `owner_unknown`)
   - 인자는 `Signer.Card`로 다시 만든 카드에서 읽고 해시가 접수 때와 다르면 `ErrProposalChanged`. 그래서 이슈 액션의 클릭은 원본을 한 번 더 읽음
   - `close_issue`의 이슈는 `internal/proposalapi/issue.go`가 읽음(#35). 온톨로지 API는 질의와 제안을 함께 맡는 서비스 하나라 제안 API의 주소와 키를 그대로 씀. 형식은 `docs/gate-api.md` 「이슈 조회 API 응답 형식」이고 `ontology#27`에 요청하는 값
   - 이 두 액션은 규칙 파일로 끌 수 없음. 정의에서 `role_scope`를 읽는 일은 #13
@@ -550,7 +550,7 @@ type Delivery interface {
 | 액션 | 공유 벡터의 `defs`와 같은 배열: `[{"action","version","description","risk","revert_kind","revert_action","params":[{"name","type"}]}]` | `signature.NewActionDefs`. 비어 있으면 거부 |
 | 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"]}}` | 액션 파일과 액션 이름 집합이 같음. `min_approvals` 1~16, `risk: high`면 2 이상. 승인자는 `person:`으로 시작하고 서로 다르며 `min_approvals`명 이상 |
 | 사용자 | `{"T0001/U0001":"person:alice"}` | 값은 `person:<id>` |
-| 소유 팀(#30) | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"bot-loop/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 키 형식, 팀은 `team:<slug>`, 소유 팀마다 구성원 한 명 이상. 이슈 액션이 있는데 파일이 없으면 시작하지 않음 |
+| 소유 팀(#30) | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 키 형식, 팀은 `team:<slug>`, 소유 팀마다 구성원 한 명 이상. 이슈 액션이 있는데 파일이 없으면 시작하지 않음 |
 
 - 규칙, 사용자, 소유 팀 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 함. 승인 문서의 승인자 규칙과 같은 함수(`signature.CheckApproverName`)로 봄
 - 액션 파일은 `bot-guard`가 고정한 정의와 값이 같아야 함. 다르면 실행기가 `card_mismatch`로 거부함. 온톨로지 정의 파일에서 직접 읽는 일은 #13
@@ -574,9 +574,9 @@ type Delivery interface {
 
 | 항목 | 새 이슈가 따를 값 |
 |---|---|
-| 이미지 | `ghcr.io/bot-loop/bot-approval`. `CGO_ENABLED=0` 정적 실행 파일, 루트가 아닌 사용자, 읽기 전용 루트 파일 시스템 |
+| 이미지 | `ghcr.io/ai-workkit/bot-approval`. `CGO_ENABLED=0` 정적 실행 파일, 루트가 아닌 사용자, 읽기 전용 루트 파일 시스템 |
 | 이미지에 담는 것 | `approval-gate`, `approval-pubkey`, `migrations/` |
-| 차트 | `oci://ghcr.io/bot-loop/charts/bot-approval` |
+| 차트 | `oci://ghcr.io/ai-workkit/charts/bot-approval` |
 | 차트에 담는 것 | Deployment, Service, NetworkPolicy(관문과 온톨로지만 접속), 승인 문서 볼륨. 마이그레이션 Job은 `bot-deploy#23` 방식 |
 | 비밀값 | Secret을 환경 변수로 주입하고 `_ENV` 키를 씀 |
 

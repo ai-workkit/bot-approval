@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bot-loop/bot-approval/internal/pgtest"
-	"github.com/bot-loop/bot-approval/internal/service"
+	"github.com/ai-workkit/bot-approval/internal/pgtest"
+	"github.com/ai-workkit/bot-approval/internal/service"
 )
 
 func TestMain(m *testing.M) {

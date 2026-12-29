@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/bot-loop/bot-approval/card"
+	"github.com/ai-workkit/bot-approval/card"
 )
 
 // Decision은 버튼이 뜻하는 결정이다.

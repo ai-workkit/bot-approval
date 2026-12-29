@@ -3,8 +3,8 @@ package approval_test
 import (
 	"testing"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/approval/storetest"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval/storetest"
 )
 
 func TestMemStore(t *testing.T) {

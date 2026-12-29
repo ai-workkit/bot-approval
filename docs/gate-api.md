@@ -14,8 +14,8 @@
 
 Go에서는 `reqauth.Sign(request, body, caller, key, time.Now())`.
 
-- 머리글: `X-Bot-Loop-Caller`, `X-Bot-Loop-Timestamp`(Unix 초), `X-Bot-Loop-Signature`(`v1=<소문자 16진 64자>`). 각각 정확히 한 번
-- 서명 대상: `"bot-loop/request/v1\0"` + 호출자 + `\n` + 시각 + `\n` + 메서드 + `\n` + 요청 URI(경로와 질의) + `\n` + 본문 바이트
+- 머리글: `X-Ai-Workkit-Caller`, `X-Ai-Workkit-Timestamp`(Unix 초), `X-Ai-Workkit-Signature`(`v1=<소문자 16진 64자>`). 각각 정확히 한 번
+- 서명 대상: `"ai-workkit/request/v1\0"` + 호출자 + `\n` + 시각 + `\n` + 메서드 + `\n` + 요청 URI(경로와 질의) + `\n` + 본문 바이트
 - 알고리즘: HMAC-SHA256. 키는 32바이트(16진 64자), 호출자마다 하나나 둘(둘은 교체 기간)
 - 시각은 서버 시각의 앞뒤 300초까지
 - 300초 안의 재전송은 막지 않음. 접수는 같은 결과를 돌려주고, 클릭은 `duplicate_click`이나 `already_executed`로 끝남
@@ -24,12 +24,12 @@ Go에서는 `reqauth.Sign(request, body, caller, key, time.Now())`.
 고정값: 키 `0b` 32번 반복, 호출자 `ontology`, 시각 `1800000000`, `POST /v1/proposals`, 본문 `{"proposal_id":"prop-0001"}`
 
 ```sh
-printf 'bot-loop/request/v1\0ontology\n1800000000\nPOST\n/v1/proposals\n{"proposal_id":"prop-0001"}' |
+printf 'ai-workkit/request/v1\0ontology\n1800000000\nPOST\n/v1/proposals\n{"proposal_id":"prop-0001"}' |
   openssl dgst -sha256 -mac HMAC -macopt hexkey:$(printf '0b%.0s' $(seq 32))
 ```
 
 ```text
-v1=f3664c7f8674c8481cb04aaef20db9de438be42eb7081727ddda2595d289389f
+v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 ```
 
 ## 공통 응답
@@ -96,7 +96,7 @@ v1=f3664c7f8674c8481cb04aaef20db9de438be42eb7081727ddda2595d289389f
 
 ```json
 {"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"0123456789abcdef",
- "target":"bot-loop/bot-guard","params":{"tracker":"github","container":"bot-loop/bot-guard","title":"느린 엔드포인트","labels":["p1"]},"attachments":[],
+ "target":"ai-workkit/bot-guard","params":{"tracker":"github","container":"ai-workkit/bot-guard","title":"느린 엔드포인트","labels":["p1"]},"attachments":[],
  "reason":"p95 3초","bound_sha":"","requested_by":"bot:ops-board","on_behalf_of":"person:alice",
  "expires_at":1800003600,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
 ```
@@ -109,12 +109,12 @@ v1=f3664c7f8674c8481cb04aaef20db9de438be42eb7081727ddda2595d289389f
 
 ## 이슈 조회 API 응답 형식
 
-`close_issue`를 누를 때 소유 팀을 찾으려고 한 번 읽는다. 주소와 키는 제안 API와 같다. 온톨로지 질의 API(`bot-loop/ontology#27`)가 아직 없어 이 저장소의 제안이다.
+`close_issue`를 누를 때 소유 팀을 찾으려고 한 번 읽는다. 주소와 키는 제안 API와 같다. 온톨로지 질의 API(`ai-workkit/ontology#27`)가 아직 없어 이 저장소의 제안이다.
 
 `GET /v1/issues/issue:I_kwDOexample`
 
 ```json
-{"id":"issue:I_kwDOexample","tracker":"github","key":"bot-loop/bot-guard#1","repo":"bot-loop/bot-guard","stale":false}
+{"id":"issue:I_kwDOexample","tracker":"github","key":"ai-workkit/bot-guard#1","repo":"ai-workkit/bot-guard","stale":false}
 ```
 
 - 다섯 필드 모두 필수, `null`과 중복 키 거부, 모르는 필드는 무시. `id`는 요청한 값과 같아야 함

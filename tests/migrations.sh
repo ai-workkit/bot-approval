@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # migrations/를 배포와 같은 도구(bot-migrate)로 적용해 파일 검사와 확장·축소 순서를 확인한다.
-# 규칙은 bot-loop/bot-deploy의 docs/design/tasks/dp-migrate.md. 시험용 Postgres 컨테이너는 끝나면 지운다.
+# 규칙은 ai-workkit/bot-deploy의 docs/design/tasks/dp-migrate.md. 시험용 Postgres 컨테이너는 끝나면 지운다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

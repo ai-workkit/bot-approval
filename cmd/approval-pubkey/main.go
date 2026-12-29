@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/bot-loop/bot-approval/signature"
+	"github.com/ai-workkit/bot-approval/signature"
 )
 
 func main() {

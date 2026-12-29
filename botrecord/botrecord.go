@@ -11,9 +11,9 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-record/otelrecord"
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-record/otelrecord"
+	"github.com/ai-workkit/bot-record/record"
 )
 
 const (

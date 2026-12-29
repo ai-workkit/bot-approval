@@ -15,14 +15,14 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/approval/pgstore"
-	"github.com/bot-loop/bot-approval/approval/sqlitestore"
-	"github.com/bot-loop/bot-approval/botrecord"
-	"github.com/bot-loop/bot-approval/internal/proposalapi"
-	"github.com/bot-loop/bot-approval/internal/service"
-	"github.com/bot-loop/bot-approval/signature"
-	"github.com/bot-loop/bot-record/otelrecord"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval/pgstore"
+	"github.com/ai-workkit/bot-approval/approval/sqlitestore"
+	"github.com/ai-workkit/bot-approval/botrecord"
+	"github.com/ai-workkit/bot-approval/internal/proposalapi"
+	"github.com/ai-workkit/bot-approval/internal/service"
+	"github.com/ai-workkit/bot-approval/signature"
+	"github.com/ai-workkit/bot-record/otelrecord"
 )
 
 // version은 -ldflags "-X main.version=<값>"으로 넣는다.

@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-approval/approval"
-	"github.com/bot-loop/bot-approval/reqauth"
+	"github.com/ai-workkit/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/reqauth"
 )
 
 var ctx = context.Background()
 
 const good = `{"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"0123456789abcdef",` +
-	`"target":"bot-loop/bot-guard","params":{"title":"느린 엔드포인트","labels":["p1"]},` +
+	`"target":"ai-workkit/bot-guard","params":{"title":"느린 엔드포인트","labels":["p1"]},` +
 	`"attachments":[{"name":"a.txt","sha256":"00","size":1}],"reason":"p95 3초","bound_sha":"",` +
 	`"requested_by":"bot:ops-board","on_behalf_of":"person:alice","expires_at":1800003600,` +
 	`"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01","status":"pending"}`
@@ -67,7 +67,7 @@ func TestProposal_SignsAndReads(t *testing.T) {
 		t.Fatalf("요청: %q %q %v", path, caller, verifyErr)
 	}
 	want := approval.Proposal{
-		ID: "prop-0001", Action: "create_issue", Target: "bot-loop/bot-guard", Reason: "p95 3초",
+		ID: "prop-0001", Action: "create_issue", Target: "ai-workkit/bot-guard", Reason: "p95 3초",
 		RequestedBy: "person:alice", ExpiresAt: time.Unix(1800003600, 0).UTC(),
 		TraceParent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
 	}

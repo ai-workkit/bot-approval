@@ -12,7 +12,7 @@ import (
 
 	_ "modernc.org/sqlite" // database/sql 드라이버 "sqlite"
 
-	"github.com/bot-loop/bot-approval/approval"
+	"github.com/ai-workkit/bot-approval/approval"
 )
 
 const schemaVersion = 3

@@ -69,7 +69,7 @@ func (p Proposal) ContentSHA256() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(append([]byte("bot-loop/approval-proposal\x00"), b...))
+	sum := sha256.Sum256(append([]byte("ai-workkit/approval-proposal\x00"), b...))
 	return hex.EncodeToString(sum[:]), nil
 }
 

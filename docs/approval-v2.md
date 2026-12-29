@@ -10,7 +10,7 @@
 {"v":2,"key_id":"bot-approval-2027-01","payload":"<base64url 무패딩>","sig":"<base64url 무패딩 64바이트>"}
 ```
 
-- 서명 대상: `"bot-loop/approval/v2\0"` + payload 바이트. 정규화하지 않는다
+- 서명 대상: `"ai-workkit/approval/v2\0"` + payload 바이트. 정규화하지 않는다
 - 봉투 전체는 16384바이트 이하. 16384는 통과, 16385는 거부
 - 봉투, payload, `attachments` 원소 모두 모르는 필드, 중복 키, 누락 필드, `null`, 뒤에 붙은 비공백 바이트를 거부한다. 키 이름은 대소문자를 구분한다
 - base64url은 무패딩만 받고 비정규 꼬리 비트는 거부한다
@@ -85,7 +85,7 @@
 
 정규 표현의 원본은 `bot-guard` `docs/design/tasks/bg-v2x.md` 「카드 정규 표현」, 화면은 [design/tasks/ba-v2x.md](design/tasks/ba-v2x.md) 「카드 화면」이다.
 
-- 해시: SHA-256(`"bot-loop/approval-card\0"` + 정규 표현), 소문자 16진 64자
+- 해시: SHA-256(`"ai-workkit/approval-card\0"` + 정규 표현), 소문자 16진 64자
 - `action` 영역은 정의와 서명되는 값에서 만든다. 봇이 쓴 `reason`은 `untrusted`에만 들어간다
 - 정의(`ActionDefs`)에 없는 파라미터나 겹치는 파라미터가 있으면 카드를 만들지 않는다(`ErrCard`)
 

@@ -37,7 +37,7 @@ func signed(t *testing.T) (*http.Request, map[string][]Key) {
 // 고정값은 openssl로 다시 계산할 수 있다(docs/gate-api.md).
 func TestSign_Golden(t *testing.T) {
 	r, keys := signed(t)
-	const want = "v1=f3664c7f8674c8481cb04aaef20db9de438be42eb7081727ddda2595d289389f"
+	const want = "v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e"
 	if got := r.Header.Get(HeaderSignature); got != want {
 		t.Fatalf("서명 %s", got)
 	}
