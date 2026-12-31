@@ -1,7 +1,8 @@
-// Package proposalapi는 온톨로지 API에서 제안 내용과 이슈를 읽는다. 응답 형식은 docs/gate-api.md에 적는다.
+// Package proposalapi는 온톨로지 API에서 제안 내용과 이슈를 읽고 승인자의 역할을 확인한다. 응답 형식은 docs/gate-api.md에 적는다.
 package proposalapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -124,13 +125,21 @@ func invalid(reason string) error {
 	return fmt.Errorf("%w: %s", approval.ErrInvalidProposal, reason)
 }
 
-// get은 GET 하나를 서명해 보내고 200 응답을 out에 읽는다. 404는 missing이고, 응답 형식 오류는 malformed를 감싼다.
+// get은 GET 하나를 보낸다. 404는 missing이고, 응답 형식 오류는 malformed를 감싼다.
 func (c *Client) get(ctx context.Context, path string, missing, malformed error, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	return c.send(ctx, http.MethodGet, path, nil, missing, malformed, out)
+}
+
+// send는 요청 하나를 서명해 보내고 200 응답을 out에 읽는다.
+func (c *Client) send(ctx context.Context, method, path string, sent []byte, missing, malformed error, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(sent))
 	if err != nil {
 		return err
 	}
-	reqauth.Sign(req, nil, Caller, c.key, c.now())
+	if sent != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	reqauth.Sign(req, sent, Caller, c.key, c.now())
 	res, err := c.http.Do(req)
 	if err != nil {
 		return err

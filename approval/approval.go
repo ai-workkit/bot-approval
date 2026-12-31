@@ -182,10 +182,11 @@ func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSH
 	if !ok {
 		return refuse(fmt.Errorf("%w: %s", ErrUnknownAction, p.Action))
 	}
-	if err := h.authorize(ctx, p, approver); err != nil {
+	role, err := h.authorize(ctx, p, approver)
+	if err != nil {
 		return refuse(err)
 	}
-	approvals, claimed, err := g.store.AddApproval(ctx, id, approver, g.now())
+	approvals, claimed, err := g.store.AddApproval(ctx, id, approver, role, g.now())
 	if err != nil {
 		if refusal(err) {
 			return refuse(err)
@@ -194,7 +195,7 @@ func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSH
 	}
 	res.Approvals = approvals
 	at := g.now()
-	g.emit(ctx, Event{Kind: EventApproval, Proposal: p, Actor: approver, Approvals: approvals, Start: at, End: at})
+	g.emit(ctx, Event{Kind: EventApproval, Proposal: p, Actor: approver, Role: role, Approvals: approvals, Start: at, End: at})
 	if !claimed {
 		return res, nil
 	}
@@ -278,7 +279,8 @@ func (g *Gate) Reject(ctx context.Context, id, approver string) error {
 		g.refuse(ctx, p, approver, approvals, err)
 		return err
 	}
-	if err := h.authorize(ctx, p, approver); err != nil {
+	role, err := h.authorize(ctx, p, approver)
+	if err != nil {
 		g.refuse(ctx, p, approver, approvals, err)
 		return err
 	}
@@ -289,6 +291,6 @@ func (g *Gate) Reject(ctx context.Context, id, approver string) error {
 		}
 		return err
 	}
-	g.emit(ctx, Event{Kind: EventRejected, Proposal: p, Actor: approver, Approvals: approvals, Start: at, End: at})
+	g.emit(ctx, Event{Kind: EventRejected, Proposal: p, Actor: approver, Role: role, Approvals: approvals, Start: at, End: at})
 	return nil
 }

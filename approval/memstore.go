@@ -38,10 +38,11 @@ func (m *MemStore) Get(_ context.Context, id string) (Record, error) {
 	}
 	out := *r
 	out.Approvers = slices.Clone(r.Approvers)
+	out.Roles = slices.Clone(r.Roles)
 	return out, nil
 }
 
-func (m *MemStore) AddApproval(_ context.Context, id, approver string, _ time.Time) (int, bool, error) {
+func (m *MemStore) AddApproval(_ context.Context, id, approver, role string, _ time.Time) (int, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.recs[id]
@@ -57,6 +58,7 @@ func (m *MemStore) AddApproval(_ context.Context, id, approver string, _ time.Ti
 		return len(r.Approvers), false, ErrDuplicateClick
 	}
 	r.Approvers = append(r.Approvers, approver)
+	r.Roles = append(r.Roles, role)
 	if len(r.Approvers) >= r.Proposal.Required {
 		r.Claimed = true
 	}

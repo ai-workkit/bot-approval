@@ -106,7 +106,7 @@ func TestRestart_ClaimedButUnfinished(t *testing.T) {
 	if err := storetest.Join(t, s1, c).Create(ctx, prop("p1", 1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, claimed, err := s1.AddApproval(ctx, "p1", "lead-a", t0); err != nil || !claimed {
+	if _, claimed, err := s1.AddApproval(ctx, "p1", "lead-a", "", t0); err != nil || !claimed {
 		t.Fatalf("선점: %v %v", claimed, err)
 	}
 	s1.Close() // Finish 없이 죽은 프로세스를 흉내 낸다
@@ -251,8 +251,8 @@ func TestOverlap_SecondApprovalWaits(t *testing.T) {
 			var c1, c2 bool
 			var err1, err2 error
 			overlap(t, dsn,
-				func() { _, c1, err1 = s.AddApproval(ctx, "p1", "lead-a", t0) },
-				func() { _, c2, err2 = s.AddApproval(ctx, "p1", "lead-b", t0) })
+				func() { _, c1, err1 = s.AddApproval(ctx, "p1", "lead-a", "", t0) },
+				func() { _, c2, err2 = s.AddApproval(ctx, "p1", "lead-b", "", t0) })
 			if err1 != nil {
 				t.Fatal(err1)
 			}
@@ -276,7 +276,7 @@ func TestOverlap_RejectWaitsForClaim(t *testing.T) {
 	gateVotes(t, dsn)
 	var err1, err2 error
 	overlap(t, dsn,
-		func() { _, _, err1 = s.AddApproval(ctx, "p1", "lead-a", t0) },
+		func() { _, _, err1 = s.AddApproval(ctx, "p1", "lead-a", "", t0) },
 		func() { err2 = s.Reject(ctx, "p1", "lead-b", t0) })
 	if err1 != nil || !errors.Is(err2, approval.ErrAlreadyExecuted) {
 		t.Fatalf("승인 %v, 겹친 거절 %v", err1, err2)
@@ -293,8 +293,8 @@ func TestOverlap_SerializableDefault(t *testing.T) {
 	gateVotes(t, dsn)
 	var err1, err2 error
 	overlap(t, dsn,
-		func() { _, _, err1 = s.AddApproval(ctx, "p1", "lead-a", t0) },
-		func() { _, _, err2 = s.AddApproval(ctx, "p1", "lead-b", t0) })
+		func() { _, _, err1 = s.AddApproval(ctx, "p1", "lead-a", "", t0) },
+		func() { _, _, err2 = s.AddApproval(ctx, "p1", "lead-b", "", t0) })
 	if err1 != nil || !errors.Is(err2, approval.ErrAlreadyExecuted) {
 		t.Fatalf("첫 승인 %v, 둘째 승인 %v", err1, err2)
 	}
@@ -305,7 +305,7 @@ func TestFinish_UnstorableErrorText(t *testing.T) {
 	if err := storetest.Join(t, s, storetest.NewContents()).Create(ctx, prop("p1", 1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.AddApproval(ctx, "p1", "lead-a", t0); err != nil {
+	if _, _, err := s.AddApproval(ctx, "p1", "lead-a", "", t0); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Finish(ctx, "p1", errors.New("exit\x00\xff실패"), t0); err != nil {
@@ -397,7 +397,7 @@ func TestOpen_WithoutContentHash(t *testing.T) {
 	}
 }
 
-// 0003만 적용한 DB에서 새 코드가 돌고, 0003 전에 만든 제안은 0004 뒤에도 승인되지 않는다.
+// 0004를 뺀 DB에서 새 코드가 돌고, 0003 전에 만든 제안은 0004 뒤에도 승인되지 않는다.
 func TestMigrations_OldRowIsRefused(t *testing.T) {
 	dsn := emptyDB(t)
 	apply(t, dsn, "0001_approval_proposals.sql", "0002_approval_card.sql")
@@ -406,7 +406,7 @@ func TestMigrations_OldRowIsRefused(t *testing.T) {
 (id, action, target, reason, requested_by, bound_sha, expires_at, required, trace_parent, created_at)
 VALUES ('old', '%s', '%s', '%s', '%s', '%s', %d, 1, '%s', 1)`,
 		old.Action, old.Target, old.Reason, old.RequestedBy, old.BoundSHA, old.ExpiresAt.UnixNano(), old.TraceParent))
-	apply(t, dsn, "0003_approval_content_hash.sql")
+	apply(t, dsn, "0003_approval_content_hash.sql", "0005_approval_role.sql")
 
 	s := open(t, dsn)
 	c := storetest.NewContents()
@@ -417,7 +417,7 @@ VALUES ('old', '%s', '%s', '%s', '%s', '%s', %d, 1, '%s', 1)`,
 		t.Fatal(err)
 	}
 	if res, err := g.Approve(ctx, "new", "lead-a", "abc"); err != nil || !res.Executed {
-		t.Fatalf("0003만 적용한 DB의 승인: %+v %v", res, err)
+		t.Fatalf("0004를 뺀 DB의 승인: %+v %v", res, err)
 	}
 	apply(t, dsn, "0004_drop_proposal_content.sql")
 	if _, err := g.Approve(ctx, "old", "lead-a", "abc"); !errors.Is(err, approval.ErrProposalChanged) {
@@ -425,6 +425,20 @@ VALUES ('old', '%s', '%s', '%s', '%s', '%s', %d, 1, '%s', 1)`,
 	}
 	if rec, err := s.Get(ctx, "old"); err != nil || len(rec.Approvers) != 0 || rec.Claimed || runs.Load() != 1 {
 		t.Fatalf("옛 행이 바뀜: %+v %v, Run %d회", rec, err, runs.Load())
+	}
+}
+
+// 0005가 빠진 DB에서는 시작하지 않는다. 역할을 적지 못한 채 승인을 받지 않는다.
+func TestOpen_WithoutRoleColumn(t *testing.T) {
+	dsn := emptyDB(t)
+	apply(t, dsn, "0001_approval_proposals.sql", "0002_approval_card.sql", "0003_approval_content_hash.sql", "0004_drop_proposal_content.sql")
+	s, err := Open(ctx, dsn)
+	if err == nil {
+		s.Close()
+		t.Fatal("role_at_decision 열 없는 DB를 받음")
+	}
+	if !strings.Contains(err.Error(), "migrations") {
+		t.Fatalf("오류 %v", err)
 	}
 }
 
@@ -526,7 +540,7 @@ func TestCommitRejected_ReportsNotClaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 	failCommit(t, dsn)
-	_, claimed, err := s.AddApproval(ctx, "p1", "lead-a", t0)
+	_, claimed, err := s.AddApproval(ctx, "p1", "lead-a", "", t0)
 	if err == nil || claimed {
 		t.Fatalf("claimed=%v %v", claimed, err)
 	}

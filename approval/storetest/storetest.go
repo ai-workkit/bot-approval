@@ -4,6 +4,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +33,7 @@ func seed(t *testing.T, s approval.Store, required int) {
 
 func approve(t *testing.T, s approval.Store, who string) (int, bool) {
 	t.Helper()
-	n, claimed, err := s.AddApproval(context.Background(), "p1", who, at)
+	n, claimed, err := s.AddApproval(context.Background(), "p1", who, "", at)
 	if err != nil {
 		t.Fatalf("%s 승인 실패: %v", who, err)
 	}
@@ -84,7 +85,7 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 	})
 
 	run("write_unknown", func(t *testing.T, s approval.Store) {
-		if _, claimed, err := s.AddApproval(ctx, "none", "a", at); !errors.Is(err, approval.ErrUnknownProposal) || claimed {
+		if _, claimed, err := s.AddApproval(ctx, "none", "a", "", at); !errors.Is(err, approval.ErrUnknownProposal) || claimed {
 			t.Fatalf("없는 제안 승인: claimed=%v %v", claimed, err)
 		}
 		if err := s.Reject(ctx, "none", "a", at); !errors.Is(err, approval.ErrUnknownProposal) {
@@ -116,10 +117,22 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 		}
 	})
 
+	run("approve_keeps_role", func(t *testing.T, s approval.Store) {
+		seed(t, s, 3)
+		for _, by := range [][2]string{{"a", "member"}, {"b", ""}, {"c", "admin"}} {
+			if _, _, err := s.AddApproval(ctx, "p1", by[0], by[1], at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r := get(t, s); !slices.Equal(r.Approvers, []string{"a", "b", "c"}) || !slices.Equal(r.Roles, []string{"member", "", "admin"}) {
+			t.Fatalf("승인자 %q, 역할 %q", r.Approvers, r.Roles)
+		}
+	})
+
 	run("approve_duplicate", func(t *testing.T, s approval.Store) {
 		seed(t, s, 2)
 		approve(t, s, "a")
-		if _, _, err := s.AddApproval(ctx, "p1", "a", at); !errors.Is(err, approval.ErrDuplicateClick) {
+		if _, _, err := s.AddApproval(ctx, "p1", "a", "", at); !errors.Is(err, approval.ErrDuplicateClick) {
 			t.Fatalf("같은 승인자를 다시 받음: %v", err)
 		}
 		if n := len(get(t, s).Approvers); n != 1 {
@@ -130,7 +143,7 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 	run("approve_after_claim", func(t *testing.T, s approval.Store) {
 		seed(t, s, 1)
 		approve(t, s, "a")
-		if _, _, err := s.AddApproval(ctx, "p1", "b", at); !errors.Is(err, approval.ErrAlreadyExecuted) {
+		if _, _, err := s.AddApproval(ctx, "p1", "b", "", at); !errors.Is(err, approval.ErrAlreadyExecuted) {
 			t.Fatalf("선점 뒤 승인을 받음: %v", err)
 		}
 	})
@@ -140,7 +153,7 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 		if err := s.Reject(ctx, "p1", "a", at); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.AddApproval(ctx, "p1", "b", at); !errors.Is(err, approval.ErrRejected) {
+		if _, _, err := s.AddApproval(ctx, "p1", "b", "", at); !errors.Is(err, approval.ErrRejected) {
 			t.Fatalf("거절 뒤 승인을 받음: %v", err)
 		}
 	})
@@ -218,7 +231,7 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, c, err := s.AddApproval(ctx, "p1", string(rune('A'+i)), at)
+				_, c, err := s.AddApproval(ctx, "p1", string(rune('A'+i)), "", at)
 				mu.Lock()
 				defer mu.Unlock()
 				if c {

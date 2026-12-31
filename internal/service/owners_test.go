@@ -53,7 +53,7 @@ func TestInteractions_IssueOwner(t *testing.T) {
 // Deps.Roles를 바꿔 끼워도 소유 팀 검사는 남는다.
 func TestInteractions_IssueOwnerWithOtherRoles(t *testing.T) {
 	f := newFixture(t, func(d *Deps) {
-		d.Roles = roleFunc(func(context.Context, approval.Proposal, string) error { return nil })
+		d.Roles = roleFunc(func(context.Context, string, []string, string) (string, error) { return "member", nil })
 	})
 	f.params = issueParams("github", "ai-workkit/unowned")
 	f.put("prop-0001", func(p *approval.Proposal) { p.Target = "ai-workkit/unowned" })
@@ -111,8 +111,8 @@ func TestOwnerRoles_CloseIssue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			roles := ownerRoles{
-				next:   roleFunc(func(context.Context, approval.Proposal, string) error { return nil }),
+			roles := definitionRoles{
+				roles:  roleFunc(func(context.Context, string, []string, string) (string, error) { return "member", nil }),
 				owners: testFiles(t).Owners, issues: tc.source,
 				card: func(approval.Proposal) (signature.Card, error) { return c, nil },
 				submission: func(string, string) (Submission, bool) {
@@ -120,7 +120,7 @@ func TestOwnerRoles_CloseIssue(t *testing.T) {
 				},
 			}
 			p := approval.Proposal{Action: "close_issue", Target: tc.id, CardSHA256: sum}
-			if err := roles.CheckApprover(context.Background(), p, "person:alice"); !errors.Is(err, tc.want) {
+			if _, err := roles.CheckApprover(context.Background(), p, "person:alice"); !errors.Is(err, tc.want) {
 				t.Fatalf("%v, 원하는 값 %v", err, tc.want)
 			}
 		})
@@ -138,7 +138,7 @@ func TestLoadFiles_Owners(t *testing.T) {
 		return err
 	}
 	blockOnly := `[` + blockIPJSON + `]`
-	blockRules := `{"block_ip":{"min_approvals":2,"approvers":["person:alice","person:bob"]}}`
+	blockRules := `{"block_ip":{"min_approvals":2}}`
 	if err := read(blockOnly, blockRules, ""); err != nil {
 		t.Fatalf("이슈 액션이 없을 때: %v", err)
 	}
@@ -150,9 +150,9 @@ func TestLoadFiles_Owners(t *testing.T) {
 		"중복 키":                {actionsJSON, rulesJSON, swap(t, ownersJSON, `"PROJ":`, `"PROJ":"team:other","PROJ":`)},
 		"프로젝트 키 형식":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `"PROJ"`, `"PROJ-1"`)},
 		"저장소 이름 형식":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `"ai-workkit/other"`, `"other"`)},
-		"구성원이 없는 팀":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `"team:other":["person:dave"]`, `"team:other":[]`)},
-		"팀 이름 형식":             {actionsJSON, rulesJSON, swap(t, ownersJSON, `"team_members":{`, `"team_members":{"devex":["person:dave"],`)},
-		"사람이 아닌 구성원":          {actionsJSON, rulesJSON, swap(t, ownersJSON, `"person:dave"`, `"bot:ops"`)},
+		"저장소의 팀 이름 형식":        {actionsJSON, rulesJSON, swap(t, ownersJSON, `"team:other"`, `"other"`)},
+		"프로젝트의 팀 이름 형식":       {actionsJSON, rulesJSON, swap(t, ownersJSON, `{"PROJ":"team:devex"`, `{"PROJ":"team:"`)},
+		"남은 구성원 명단":           {actionsJSON, rulesJSON, swap(t, ownersJSON, `{"jira`, `{"team_members":{"team:devex":["person:alice"]},"jira`)},
 	} {
 		if err := read(c[0], c[1], c[2]); err == nil {
 			t.Errorf("%s: 받음", name)
@@ -167,7 +167,7 @@ func TestOwnerRoles_UnsupportedActionHasNoOwner(t *testing.T) {
 		{Name: "container", Type: "string", Value: signature.StringParam("container", "ai-workkit/bot-guard")},
 	}}}
 	p := approval.Proposal{Action: "mute_alert", Target: "ai-workkit/bot-guard"}
-	r := ownerRoles{owners: testFiles(t).Owners}
+	r := definitionRoles{owners: testFiles(t).Owners}
 	if team, err := r.ownerTeam(context.Background(), p, c); !errors.Is(err, approval.ErrOwnerUnknown) {
 		t.Fatalf("%q %v", team, err)
 	}
@@ -184,13 +184,13 @@ func TestOwnerRoles_UnknownVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := ownerRoles{
-		next:       roleFunc(func(context.Context, approval.Proposal, string) error { return nil }),
+	r := definitionRoles{
+		roles:      roleFunc(func(context.Context, string, []string, string) (string, error) { return "member", nil }),
 		card:       func(approval.Proposal) (signature.Card, error) { return c, nil },
 		submission: testFiles(t).Submission,
 	}
 	p := approval.Proposal{Action: "block_ip", CardSHA256: sum}
-	if err := r.CheckApprover(context.Background(), p, "person:alice"); !errors.Is(err, signature.ErrActionDef) {
+	if _, err := r.CheckApprover(context.Background(), p, "person:alice"); !errors.Is(err, signature.ErrActionDef) {
 		t.Fatalf("%v", err)
 	}
 }

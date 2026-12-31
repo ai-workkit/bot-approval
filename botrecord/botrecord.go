@@ -23,6 +23,7 @@ const (
 	attrEvent     = "bot.event"
 	attrApprovals = "bot.approvals"
 	attrRefusal   = "bot.refusal"
+	attrRole      = "bot.role_at_decision" // 승인하거나 거절한 사람이 클릭할 때 가졌던 역할
 )
 
 // Config는 기록기 설정이다.
@@ -93,6 +94,9 @@ func toRun(e approval.Event, version string) record.Run {
 	}
 	if p.BoundSHA != "" {
 		attrs[record.ApprovalBoundSHA] = p.BoundSHA
+	}
+	if e.Role != "" {
+		attrs[attrRole] = e.Role
 	}
 	switch e.Kind {
 	case approval.EventProposed:

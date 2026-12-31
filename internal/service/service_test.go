@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,7 @@ const (
 	alice = "U0001"
 	bob   = "U0002"
 	carol = "U0003"
-	dave  = "U0004" // 승인자 명단에 없음
+	dave  = "U0004" // team:other에만 속함
 )
 
 var t0 = time.Unix(1800000000, 0).UTC()
@@ -69,11 +70,11 @@ func (f *faultStore) Get(ctx context.Context, id string) (approval.State, error)
 	return f.StateStore.Get(ctx, id)
 }
 
-func (f *faultStore) AddApproval(ctx context.Context, id, who string, at time.Time) (int, bool, error) {
+func (f *faultStore) AddApproval(ctx context.Context, id, who, role string, at time.Time) (int, bool, error) {
 	if f.add != nil {
 		return 0, false, f.add
 	}
-	return f.StateStore.AddApproval(ctx, id, who, at)
+	return f.StateStore.AddApproval(ctx, id, who, role, at)
 }
 
 func (f *faultStore) Finish(ctx context.Context, id string, runErr error, at time.Time) error {
@@ -111,10 +112,38 @@ func (d *delivery) count() int {
 	return len(d.docs)
 }
 
-type roleFunc func(ctx context.Context, p approval.Proposal, who string) error
+type roleFunc func(ctx context.Context, subject string, roles []string, team string) (string, error)
 
-func (f roleFunc) CheckApprover(ctx context.Context, p approval.Proposal, who string) error {
-	return f(ctx, p, who)
+func (f roleFunc) Role(ctx context.Context, subject string, roles []string, team string) (string, error) {
+	return f(ctx, subject, roles, team)
+}
+
+// directory는 역할을 바꿀 수 있는 가짜 역할 원본이다. 키는 <역할>@<팀>이다.
+type directory struct {
+	holders map[string][]string
+	down    error
+	asked   []string // <사람> <역할들> <팀>
+}
+
+func newDirectory() *directory {
+	return &directory{holders: map[string][]string{
+		"member@team:devex":  {"person:alice", "person:bob", "person:carol"},
+		"member@team:other":  {"person:dave"},
+		"security-approver@": {"person:alice", "person:bob"},
+	}}
+}
+
+func (d *directory) Role(_ context.Context, subject string, roles []string, team string) (string, error) {
+	d.asked = append(d.asked, subject+" "+strings.Join(roles, ",")+" "+team)
+	if d.down != nil {
+		return "", d.down
+	}
+	for _, role := range roles {
+		if slices.Contains(d.holders[role+"@"+team], subject) {
+			return role, nil
+		}
+	}
+	return "", nil
 }
 
 type fixture struct {
@@ -123,6 +152,7 @@ type fixture struct {
 	source    *source
 	store     *faultStore
 	delivery  *delivery
+	roles     *directory
 	signer    *signature.Signer
 	files     Files
 	keys      map[string]reqauth.Key
@@ -151,6 +181,7 @@ func newFixtureWith(t *testing.T, files Files, edit ...func(*Deps)) *fixture {
 		source:   &source{Contents: storetest.NewContents()},
 		store:    &faultStore{StateStore: states},
 		delivery: &delivery{got: make(chan struct{}, 8)},
+		roles:    newDirectory(),
 		files:    files,
 		keys:     map[string]reqauth.Key{},
 		log:      &bytes.Buffer{},
@@ -182,7 +213,7 @@ func newFixtureWith(t *testing.T, files Files, edit ...func(*Deps)) *fixture {
 		t.Fatal(err)
 	}
 	deps := Deps{
-		States: f.store, Source: f.source, Signer: f.signer, Files: f.files, Recorder: nopRecorder{},
+		States: f.store, Source: f.source, Signer: f.signer, Files: f.files, Roles: f.roles, Recorder: nopRecorder{},
 		AppID: "A0001", CallerKeys: callers, Delivery: f.delivery,
 		Log: slog.New(slog.NewJSONHandler(f.log, nil)), Now: func() time.Time { return f.now },
 	}
@@ -577,10 +608,61 @@ func TestInteractions_RejectsUnknownUser(t *testing.T) {
 
 func TestInteractions_RoleUnavailable(t *testing.T) {
 	f := newFixture(t, func(d *Deps) {
-		d.Roles = roleFunc(func(context.Context, approval.Proposal, string) error { return errors.New("down") })
+		d.Roles = roleFunc(func(context.Context, string, []string, string) (string, error) { return "", errors.New("down") })
 	})
 	code, body := f.approve(alice, f.cardOf("prop-0001"))
 	want(t, code, body, 503, errBody("role_unavailable"))
+}
+
+// 역할은 클릭할 때마다 새로 묻는다. 앞 클릭 뒤에 회수한 역할로는 승인도 거절도 못 한다.
+func TestInteractions_RevokedRoleIsRefused(t *testing.T) {
+	f := newFixture(t)
+	value := f.cardOf("prop-0001")
+	code, body := f.approve(alice, value)
+	want(t, code, body, 200, outcome("recorded", "", 1, 2))
+	if s := f.state("prop-0001"); !slices.Equal(s.Roles, []string{"member"}) {
+		t.Fatalf("role_at_decision %q", s.Roles)
+	}
+
+	f.roles.holders["member@team:devex"] = []string{"person:alice"}
+	code, body = f.approve(bob, value)
+	want(t, code, body, 200, outcome("refused", "not_allowed", 1, 2))
+	code, body = f.press(bob, "approval.reject", value)
+	want(t, code, body, 200, outcome("refused", "not_allowed", 0, 0))
+	if s := f.state("prop-0001"); len(s.Approvers) != 1 || s.Rejected || f.delivery.count() != 0 {
+		t.Fatalf("상태 %+v", s)
+	}
+
+	f.roles.holders["member@team:devex"] = []string{"person:bob"}
+	code, body = f.approve(bob, value)
+	want(t, code, body, 200, outcome("signed", "", 2, 2))
+}
+
+// 역할을 확인하지 못하면 승인도 거절도 받지 않고, 되살아난 뒤 같은 버튼을 다시 누를 수 있다.
+func TestInteractions_NoAnswerIsRefused(t *testing.T) {
+	f := newFixture(t)
+	value := f.cardOf("prop-0001")
+	f.roles.down = errors.New("timeout")
+	for _, action := range []string{"approval.approve", "approval.reject"} {
+		code, body := f.press(alice, action, value)
+		want(t, code, body, 503, errBody("role_unavailable"))
+	}
+	if s := f.state("prop-0001"); len(s.Approvers) != 0 || s.Rejected {
+		t.Fatalf("상태 %+v", s)
+	}
+	f.roles.down = nil
+	code, body := f.approve(alice, value)
+	want(t, code, body, 200, outcome("recorded", "", 1, 2))
+}
+
+func TestNew_RequiresRoles(t *testing.T) {
+	f := newFixture(t)
+	if _, err := New(Deps{
+		States: f.store, Source: f.source, Signer: f.signer, Files: f.files, AppID: "A0001",
+		CallerKeys: map[string][]reqauth.Key{CallerRuntime: {f.keys[CallerRuntime]}}, Delivery: f.delivery, Log: slog.Default(),
+	}); err == nil {
+		t.Fatal("역할을 확인할 곳 없이 시작함")
+	}
 }
 
 func TestInteractions_DeliversWhenFinishFails(t *testing.T) {
@@ -598,12 +680,12 @@ func TestInteractions_DeliversWhenFinishFails(t *testing.T) {
 func TestInteractions_FinishesAfterClientLeaves(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	f := newFixture(t, func(d *Deps) {
-		d.Roles = roleFunc(func(_ context.Context, _ approval.Proposal, who string) error {
+		d.Roles = roleFunc(func(_ context.Context, who string, _ []string, _ string) (string, error) {
 			if who == "person:bob" {
 				close(entered)
 				<-release
 			}
-			return nil
+			return "member", nil
 		})
 	})
 	value := f.cardOf("prop-0001")

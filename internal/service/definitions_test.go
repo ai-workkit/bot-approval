@@ -23,7 +23,7 @@ var pinned = []struct {
 	bind            string
 	expiresIn       int64
 	signRules       string
-	click           string // 명단에 있는 사람이 눌렀을 때의 거부 코드. 비면 받음
+	click           string // 역할이 있는 사람이 눌렀을 때의 거부 코드. 비면 받음
 }{
 	{"block_ip", "ab81c8a3d1eec975", 2, "security-approver", "global", "none", 1800, "public_only,max_width,not_allowlisted,no_active_overlap", ""},
 	{"close_issue", "4f39ec8b744ccb03", 1, "member", "target_owner", "none", 86400, "", ""},
@@ -75,7 +75,6 @@ func pinnedFiles(t *testing.T) Files {
 		}
 		r := rules[tc.action]
 		r.MinApprovals = tc.approvals
-		r.Approvers = []string{"person:alice", "person:bob"}
 		r.SkipSignRules = r.SkipSignRules || tc.signRules != ""
 		rules[tc.action] = r
 	}
@@ -137,6 +136,13 @@ func TestDefinitions_DecideApproval(t *testing.T) {
 				t.Fatalf("승인 수 %d, 기한 %s", s.Required, s.ExpiresAt)
 			}
 			code, body = f.approve(alice, s.CardSHA256+":prop-0001")
+			team := ""
+			if tc.scope == "target_owner" {
+				team = "team:devex"
+			}
+			if asked := "person:alice " + tc.role + " " + team; tc.click == "" && !slices.Equal(f.roles.asked, []string{asked}) {
+				t.Fatalf("물어본 역할 %q, 원하는 값 %q", f.roles.asked, asked)
+			}
 			switch {
 			case tc.click != "":
 				want(t, code, body, 200, outcome("refused", tc.click, 0, tc.approvals))
@@ -181,8 +187,7 @@ func TestDefinitions_RejectsUnsupportedConditions(t *testing.T) {
 // 규칙 파일은 정의의 승인 조건을 조일 수만 있고, 적지 않은 액션은 꺼져 있다.
 func TestRules_OnlyTightenDefinition(t *testing.T) {
 	rule := func(action string, n int, skip bool) string {
-		approvers := []string{"person:alice", "person:bob", "person:carol"}
-		return marshal(t, map[string]Rule{action: {MinApprovals: n, Approvers: approvers, SkipSignRules: skip}})
+		return marshal(t, map[string]Rule{action: {MinApprovals: n, SkipSignRules: skip}})
 	}
 	for _, tc := range []struct {
 		name, rules string
@@ -206,7 +211,7 @@ func TestRules_OnlyTightenDefinition(t *testing.T) {
 }
 
 func TestProposals_ActionWithoutRuleIsOff(t *testing.T) {
-	files, err := load(t, actionsJSON, `{"block_ip":{"min_approvals":2,"approvers":["person:alice","person:bob"]}}`, usersJSON)
+	files, err := load(t, actionsJSON, `{"block_ip":{"min_approvals":2}}`, usersJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +254,7 @@ func TestProposals_ConcurrentIntakeReturnsStoredExpiry(t *testing.T) {
 }
 
 func TestFiles_KeepsOnlyEnabledDefinitions(t *testing.T) {
-	f, err := load(t, string(defs.ActionsJSON), `{"unblock_ip":{"min_approvals":1,"approvers":["person:alice"]}}`, usersJSON)
+	f, err := load(t, string(defs.ActionsJSON), `{"unblock_ip":{"min_approvals":1}}`, usersJSON)
 	if err != nil {
 		t.Fatal(err)
 	}

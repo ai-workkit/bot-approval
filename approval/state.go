@@ -24,6 +24,7 @@ type State struct {
 	ContentSHA256 string
 
 	Approvers  []string // 승인한 순서
+	Roles      []string // Approvers와 같은 순서의 role_at_decision
 	Rejected   bool
 	RejectedBy string
 	Claimed    bool
@@ -36,7 +37,7 @@ type State struct {
 type StateStore interface {
 	Create(ctx context.Context, s State) error
 	Get(ctx context.Context, id string) (State, error)
-	AddApproval(ctx context.Context, id, approver string, at time.Time) (approvals int, claimed bool, err error)
+	AddApproval(ctx context.Context, id, approver, role string, at time.Time) (approvals int, claimed bool, err error)
 	Reject(ctx context.Context, id, approver string, at time.Time) error
 	Finish(ctx context.Context, id string, runErr error, at time.Time) error
 }
@@ -104,7 +105,7 @@ func (j *JoinedStore) Get(ctx context.Context, id string) (Record, error) {
 	}
 	p.Required, p.ExpiresAt, p.CardSHA256 = s.Required, s.ExpiresAt, s.CardSHA256
 	return Record{
-		Proposal: p, Approvers: s.Approvers, Rejected: s.Rejected, RejectedBy: s.RejectedBy,
+		Proposal: p, Approvers: s.Approvers, Roles: s.Roles, Rejected: s.Rejected, RejectedBy: s.RejectedBy,
 		Claimed: s.Claimed, Finished: s.Finished, RunErr: s.RunErr,
 	}, nil
 }

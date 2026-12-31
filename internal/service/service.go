@@ -62,10 +62,10 @@ type Deps struct {
 	Source     approval.ProposalSource
 	Signer     *signature.Signer
 	Files      Files
-	Roles      approval.RoleChecker // nil이면 규칙 파일의 명단. 정의가 정하면 소유 팀도 본다
-	Issues     IssueSource          // nil이면 close_issue를 승인할 수 없다
-	Recorder   approval.Recorder    // nil이면 기록하지 않음
-	AppID      string               // 승인 앱의 api_app_id
+	Roles      RoleSource
+	Issues     IssueSource       // nil이면 close_issue를 승인할 수 없다
+	Recorder   approval.Recorder // nil이면 기록하지 않음
+	AppID      string            // 승인 앱의 api_app_id
 	CallerKeys map[string][]reqauth.Key
 	Delivery   Delivery
 	Log        *slog.Logger
@@ -81,14 +81,11 @@ type server struct {
 
 // New는 게이트를 조립하고 HTTP 처리를 돌려준다.
 func New(d Deps) (http.Handler, error) {
-	if d.Signer == nil || d.Delivery == nil || d.Log == nil || d.AppID == "" || len(d.CallerKeys) == 0 {
-		return nil, errors.New("service: Signer, Delivery, Log, AppID, CallerKeys가 모두 필요함")
+	if d.Signer == nil || d.Roles == nil || d.Delivery == nil || d.Log == nil || d.AppID == "" || len(d.CallerKeys) == 0 {
+		return nil, errors.New("service: Signer, Roles, Delivery, Log, AppID, CallerKeys가 모두 필요함")
 	}
 	if d.Now == nil {
 		d.Now = time.Now
-	}
-	if d.Roles == nil {
-		d.Roles = fileRoles(d.Files.Rules)
 	}
 	store, err := approval.NewJoinedStore(d.States, d.Source)
 	if err != nil {
@@ -98,7 +95,7 @@ func New(d Deps) (http.Handler, error) {
 	if d.Recorder != nil {
 		gate.WithRecorder(d.Recorder)
 	}
-	roles := ownerRoles{next: d.Roles, owners: d.Files.Owners, issues: d.Issues, card: d.Signer.Card, submission: d.Files.Submission}
+	roles := definitionRoles{roles: d.Roles, owners: d.Files.Owners, issues: d.Issues, card: d.Signer.Card, submission: d.Files.Submission}
 	for action, rule := range d.Files.Rules {
 		// 발급기가 있어 Run은 불리지 않는다. 실행은 승인 문서를 검증하는 쪽이 한다.
 		gate.Register(action, approval.Handler{Roles: roles, MinApprovals: rule.MinApprovals})

@@ -155,11 +155,18 @@ ALTER TABLE approval_proposals
 - 옛 행은 `content_sha256`이 비어 있어 클릭이 `ErrProposalChanged`로 끝남. 새 제안을 만듦
 - Postgres의 `DROP COLUMN`은 값을 바로 지우지 않음. 기존 행이 갱신되거나 표를 다시 쓸 때 사라짐. 운영 데이터가 없는 지금은 추가 작업이 없음
 
-SQLite는 스키마 판 3.
+SQLite는 스키마 판 3(#14에서 판 4).
 
 - 새 파일: 여섯 열이 없고 `content_sha256 TEXT NOT NULL DEFAULT ''`이 있는 표
 - 판 2 파일: `Open`의 같은 트랜잭션에서 열 추가, 여섯 열 `DROP COLUMN`, 판 3. 판 1 파일은 판 2를 거쳐 판 3까지 한 번에 올림
 - 판 3 파일은 옛 코드가 `모르는 스키마 판`으로 거부함
+
+`migrations/0005_approval_role.sql`(#14): `approval_approvers`에 `role_at_decision text NOT NULL DEFAULT ''`
+
+- 열을 더하기만 하므로 옛 코드도 그대로 돎. 앞선 승인은 빈 값
+- `pgstore.Open`의 확인 질의가 이 열도 읽음. 0005가 빠진 DB면 시작하지 않음
+- 서비스 역할 권한은 그대로. `approval_approvers`의 `INSERT`는 표 전체에 주어짐. 거절의 역할을 DB에 두려면 `approval_proposals`의 열 단위 `UPDATE`를 넓혀야 해 실행 기록에만 남김
+- SQLite는 스키마 판 4. 판 1~3 파일은 `Open`에서 한 번에 올림
 
 ### 서비스 역할 권한
 
@@ -236,6 +243,8 @@ func Join(t *testing.T, s approval.StateStore, c *Contents) approval.Store // Cr
 | 확정한 승인 조건 유지 | `Required`, `ExpiresAt`, `CardSHA256`을 원본 값으로 둠 | `TestJoinedStore_KeepsStoredConditions` |
 | 제안 내용을 DB에 두지 않음 | 0004를 빼거나 내용 열을 더함 | `TestSchema_StateColumnsOnly`, `TestStore_KeepsNoContent` |
 | 마이그레이션이 빠진 DB 거부 | `Open`의 확인 질의에서 `content_sha256`을 뺌 | `TestOpen_WithoutContentHash` |
+| 역할을 적지 못하는 DB 거부(#14) | `Open`의 확인 질의에서 `role_at_decision`을 뺌 | `TestOpen_WithoutRoleColumn` |
+| 클릭 시점 역할 저장(#14) | `AddApproval`에 빈 역할을 넘김 | `TestApprove_RoleCheckerDecides`, `TestStoreContract/approve_keeps_role` |
 | 옛 행의 승인 거부 | 빈 해시를 통과시킴 | `TestMigrations_OldRowIsRefused`(Postgres), `TestOpen_UpgradesVersion2`(SQLite) |
 
 테스트 내용:
@@ -472,10 +481,10 @@ func (c *Client) Detail(rec approval.Record) (signature.ActionDetail, error)    
 `approval/roles.go`(신규):
 
 ```go
-// RoleChecker는 클릭 시점에 approver가 이 제안을 승인하거나 거절할 수 있는지 판단한다.
+// RoleChecker는 클릭 시점에 approver가 이 제안을 승인하거나 거절할 수 있는지 판단하고, 판단에 쓴 역할을 돌려준다.
 // 권한이 없으면 ErrNotAllowed, 판단하지 못하면 그 밖의 오류다.
 type RoleChecker interface {
-	CheckApprover(ctx context.Context, p Proposal, approver string) error
+	CheckApprover(ctx context.Context, p Proposal, approver string) (role string, err error)
 }
 
 var ErrRoleUnavailable = errors.New("승인 역할을 확인하지 못함")
@@ -487,13 +496,15 @@ type Handler struct {
 ```
 
 - 게이트의 승인과 거절이 같은 함수로 판단함. `Roles`가 있으면 `CheckApprover`, 없으면 지금의 `Approvers`. 둘 다 없으면 `ErrNotAllowed`
-- 이슈 대상의 소유 팀(#30): `create_issue`, `close_issue`는 위 판단에 더해 대상의 소유 팀 구성원인지도 봄(`internal/service/owners.go`의 `ownerRoles`)
+- 이슈 대상의 소유 팀(#30): `create_issue`, `close_issue`는 대상의 소유 팀 안의 역할만 셈(`internal/service/owners.go`의 `definitionRoles`)
   - 찾는 순서는 `ai-workkit/ontology` `docs/design/domain-ontology.md` 「Issue의 소유 팀」. 값이 없으면 `ErrOwnerUnknown`(`ErrNotAllowed`를 감쌈, 코드 `owner_unknown`)
   - 인자는 `Signer.Card`로 다시 만든 카드에서 읽고 해시가 접수 때와 다르면 `ErrProposalChanged`. 그래서 이슈 액션의 클릭은 원본을 한 번 더 읽음
   - `close_issue`의 이슈는 `internal/proposalapi/issue.go`가 읽음(#35). 온톨로지 API는 질의와 제안을 함께 맡는 서비스 하나라 제안 API의 주소와 키를 그대로 씀. 형식은 `docs/gate-api.md` 「이슈 조회 API 응답 형식」이고 `ontology#27`에 요청하는 값
   - 소유 팀을 볼지는 정의의 `role_scope`가 정함(#13). `target_owner`인데 소유 팀을 찾는 방법이 없는 액션은 `ErrOwnerUnknown`
 - `ErrNotAllowed`가 아닌 오류는 `ErrRoleUnavailable`로 감싸 거부하고 `refused` 사건을 남김
-- 이 서비스의 구현은 규칙 파일의 목록을 보는 `fileRoles`. 온톨로지 권한 API 구현과 `role_at_decision`은 #14
+- 이 서비스의 구현은 `definitionRoles`(#14). 정의의 `approver_roles`와 소유 팀을 `RoleSource`에 넘기고, `RoleSource`는 온톨로지의 `POST /v1/authz/role-check`를 부르는 `internal/proposalapi/role.go`. 형식은 `docs/gate-api.md` 「역할 확인 API」
+  - 답을 캐시하지 않음. 무응답, 200이 아닌 상태, 어긋난 응답은 `ErrRoleUnavailable`
+  - 돌려받은 역할은 `approval_approvers.role_at_decision`과 `approval`·`rejected` 사건의 `Role`에 남김
 - `approval.RefusalCode(err error) string`(신규, `approval/event.go`): `botrecord`의 코드 표를 옮기고 `role_unavailable`, `expired`를 더함. `botrecord`는 이 함수를 부르고 지금 남기는 값은 그대로
 
 ### 승인 문서 전달
@@ -546,11 +557,11 @@ type Delivery interface {
 
 | 파일 | 모양 | 검사 |
 |---|---|---|
-| 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"],"skip_sign_rules":true}}` | 적은 액션만 켜짐. `min_approvals`는 정의의 `approvals`~16. `sign` 단계 규칙이 있으면 `skip_sign_rules`가 있어야 함. 승인자는 `person:`으로 시작하고 서로 다르며 `min_approvals`명 이상 |
+| 규칙 | `{"create_issue":{"min_approvals":1,"skip_sign_rules":true}}` | 적은 액션만 켜짐. `min_approvals`는 정의의 `approvals`~16. `sign` 단계 규칙이 있으면 `skip_sign_rules`가 있어야 함. 승인자 명단은 적지 않음(#14) |
 | 사용자 | `{"T0001/U0001":"person:alice"}` | 값은 `person:<id>` |
-| 소유 팀(#30) | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 키 형식, 팀은 `team:<slug>`, 소유 팀마다 구성원 한 명 이상. `role_scope: target_owner`인 액션을 켰는데 파일이 없으면 시작하지 않음 |
+| 소유 팀(#30) | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"}}` | 키 형식, 팀은 `team:<slug>`. 구성원은 적지 않음(#14). `role_scope: target_owner`인 액션을 켰는데 파일이 없으면 시작하지 않음 |
 
-- 규칙, 사용자, 소유 팀 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 함. 승인 문서의 승인자 규칙과 같은 함수(`signature.CheckApproverName`)로 봄
+- 사용자 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 함. 승인 문서의 승인자 규칙과 같은 함수(`signature.CheckApproverName`)로 봄
 - 액션 정의는 설정 파일이 아니라 실행 파일에 넣은 `defs/actions.json`에서 읽음(#13). `bot-guard`와 같은 커밋에서 같은 방법으로 만들어 카드 해시가 같음
 - `ActionDetail.Params`는 정의의 파라미터 순서로 다시 놓음. JSON 객체의 순서를 원본이 지키지 않아도 문서의 키 순서가 정의와 같음. 정의에 없는 이름은 뒤에 붙여 `ErrCard`가 나게 둠
 
@@ -588,7 +599,7 @@ type Delivery interface {
 | `cmd/approval-gate/main_test.go`(신규) | 실행 파일을 빌드해 띄우는 전체 시험 |
 | `cmd/approval-gate/postgres_test.go`(신규, `integration`) | 같은 흐름을 Postgres로 |
 | `internal/service/config.go`, `config_test.go`(신규) | 환경 변수, 비밀값, 접속 문자열 검사 |
-| `internal/service/files.go`, `files_test.go`(신규) | 설정 파일 셋, `fileRoles`, 인자 순서 |
+| `internal/service/files.go`, `files_test.go`(신규) | 설정 파일 셋, 인자 순서 |
 | `internal/service/service.go`, `service_test.go`(신규) | HTTP 처리, 응답 코드 |
 | `internal/service/outbox.go`, `outbox_test.go`(신규) | `Delivery`, `dirDelivery` |
 | `internal/service/testdata/interaction.json`(신규) | Slack 문서의 예를 따른 `block_actions` payload. 값은 가짜 |
@@ -621,6 +632,9 @@ type Delivery interface {
 | 모르는 사용자 거부 | 사용자 조회 실패를 Slack ID로 대신함 | `TestInteractions_RejectsUnknownUser` |
 | 자기 승인 금지 | `on_behalf_of`를 버리고 `requested_by`만 씀 | `TestProposal_RequesterRules`, `TestBinary_ProposeApproveSign` |
 | 역할 확인 실패 때 거부 | `ErrRoleUnavailable` 대신 통과 | `TestApprove_RoleCheckerDownRefuses`, `TestReject_RoleCheckerDownRefuses` |
+| 클릭 시점의 역할로 판단(#14) | `definitionRoles`가 빈 역할을 받아들임 | `TestInteractions_RevokedRoleIsRefused`, `TestInteractions_IssueOwner` |
+| 역할 확인 무응답 때 거부(#14) | `RoleSource`의 오류를 무시함 | `TestInteractions_NoAnswerIsRefused`, `TestBinary_RoleCheck` |
+| 역할 확인 응답 검사(#14) | `Role`의 어긋난 응답 검사 삭제 | `TestRole_Refuses` |
 | 소유 팀을 모르는 이슈의 승인 거부(#30) | `lookup`의 거부 분기 삭제 | `TestInteractions_IssueOwner`, `TestOwnerRoles_CloseIssue` |
 | `close_issue`의 소유 팀을 온톨로지에서 읽음(#35) | `cmd/approval-gate/main.go`의 `Issues` 연결 삭제 | `TestBinary_CloseIssue` |
 | 낡은 이슈로 소유 팀을 정하지 않음(#35) | `stale` 검사 삭제 | `TestIssue_Refuses`, `TestBinary_CloseIssue` |
@@ -682,7 +696,7 @@ git diff --exit-code origin/main -- signature
 - 접수 응답의 `message`를 게시기에 넘기는 경로. `ontology`가 넘길지 게시기가 직접 받을지 정해지지 않음
 - `bot-guard`가 승인 문서 폴더를 읽는 명령
 - 이미지와 차트를 만드는 이슈
-- 운영에서 켜는 조건: #13(서명 직전 검증 규칙)과 #14(역할 확인)가 먼저. 그 전에는 규칙 파일의 고정 명단이 승인자를 정하고 역할 회수가 재시작 전까지 반영되지 않음
+- 운영에서 켜는 조건: #13(서명 직전 검증 규칙)이 먼저
 - 합의가 남으므로 구현 PR은 `Refs #21`로 엶
 
 ## 확인한 것
