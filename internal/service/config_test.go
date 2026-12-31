@@ -96,12 +96,23 @@ func TestConfig_RejectsUnknownKey(t *testing.T) {
 	}
 }
 
+func TestConfig_SendDecisionsIsOptIn(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		env := validEnv(t)
+		env["APPROVAL_SEND_DECISIONS"] = value
+		if c, _, err := loadAll(t, env); err != nil || c.SendDecisions != want {
+			t.Errorf("%q: %v %v", value, c.SendDecisions, err)
+		}
+	}
+}
+
 func TestConfig_RejectsBadValues(t *testing.T) {
 	cases := [][2]string{
 		{"APPROVAL_STORE", "memory"},
 		{"APPROVAL_LISTEN", ":8080"}, {"APPROVAL_LISTEN", "127.0.0.1"}, {"APPROVAL_LISTEN", "127.0.0.1:http"},
 		{"APPROVAL_MAX_TTL_SECS", "0"}, {"APPROVAL_MAX_TTL_SECS", "86401"}, {"APPROVAL_MAX_TTL_SECS", "1h"},
 		{"APPROVAL_SEED_FILE", "x"}, // SEED_ENV와 함께
+		{"APPROVAL_SEND_DECISIONS", "yes"}, {"APPROVAL_SEND_DECISIONS", "1"},
 		{"APPROVAL_SEED_ENV", "APPROVAL_KEY_ID"}, {"APPROVAL_SEED_ENV", "TEST_NOT_SET"},
 		{"APPROVAL_PROPOSAL_API_CA_FILE", "/nonexistent"},
 		{"APPROVAL_PROPOSAL_API_CA_FILE", writeFile(t, "ca", "not pem", 0o600)},

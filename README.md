@@ -32,7 +32,6 @@
 
 - 정책 승인 직전에 규칙과 지금 커밋을 확인하는 `PolicyChecker` 구현(#13, #15). 없어서 `post_review_comment`를 켤 수 없음
 - Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
-- 온톨로지의 제안 API, 이슈 조회 API와 접수 호출. `approval-gate`의 읽기 쪽만 있고 형식은 [docs/gate-api.md](docs/gate-api.md)의 제안
 - 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
 - 컨테이너 이미지와 OCI 차트
 - 서명 직전 검증 규칙(정의의 `stages`에 있는 `sign`) 실행, 파라미터의 필수 여부와 범위 확인(#13). 규칙이 있는 액션은 규칙 파일에 `skip_sign_rules`를 적어야 켜짐
@@ -47,7 +46,7 @@
 - DB에는 승인 상태와 1회 실행 표시만 둔다. 제안 내용(`action`, `target`, `reason`, 요청자, `bound_sha`, `trace_parent`)의 원본은 온톨로지 제안 기록이다
 - 구현: 메모리(`approval.NewMemStore`, 제안을 통째로 담고 단위 시험에만 씀), 상태 저장소(`approval.StateStore`)인 SQLite(`approval/sqlitestore`)와 Postgres(`approval/pgstore`)
 - 상태 저장소는 `approval.NewJoinedStore`로 제안 원본(`approval.ProposalSource`)과 묶어 게이트에 넣는다. 원본을 읽는 HTTP 구현은 `approval-gate`가 쓴다(`internal/proposalapi`)
-- 상태에 담는 값: 제안 ID, 필요한 승인 수, 기한, 카드 해시, 내용 해시, 승인자, 거절, 선점, 실행 결과. 승인 수·기한·카드 해시는 접수 때 값을 쓴다
+- 상태에 담는 값: 제안 ID, 필요한 승인 수, 기한, 카드 해시, 내용 해시, 승인자, 거절, 선점, 실행 결과, 전달 실패, 온톨로지에 보낸 결정의 수. 승인 수·기한·카드 해시는 접수 때 값을 쓴다
 - 원본 내용의 해시가 접수 때와 다르면 `ErrProposalChanged`, 원본을 읽지 못하면 `ErrProposalUnavailable`이다. 둘 다 승인 상태를 바꾸지 않는다
 - SQLite와 Postgres는 재시작 뒤에도 선점한 제안을 다시 실행하지 않는다
 - SQLite 판 1·2 파일은 `Open`이 판 3으로 올리며 제안 내용 열을 지운다. 내용 해시가 생기기 전 제안은 승인되지 않는다
@@ -66,14 +65,14 @@ gate := approval.New(store, nil)
 
 Postgres는 여러 프로세스가 같은 상태를 쓸 때 고른다.
 
-- 표는 `migrations/`의 SQL을 마이그레이션 역할로 번호순으로 먼저 적용한다. 서비스는 DDL을 실행하지 않고, 표나 열(`0002_approval_card.sql`, `0003_approval_content_hash.sql`, `0005_approval_role.sql`)이 없으면 `Open`이 실패한다
-- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다. `0005_approval_role.sql`은 승인자가 클릭할 때 가졌던 역할(`role_at_decision`) 열을 더한다
+- 표는 `migrations/`의 SQL을 마이그레이션 역할로 번호순으로 먼저 적용한다. 서비스는 DDL을 실행하지 않고, 표나 열(`0002_approval_card.sql`, `0003_approval_content_hash.sql`, `0005_approval_role.sql`, `0006_approval_decisions.sql`)이 없으면 `Open`이 실패한다
+- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다. `0005_approval_role.sql`은 승인자가 클릭할 때 가졌던 역할(`role_at_decision`) 열을, `0006_approval_decisions.sql`은 결정을 온톨로지에 보내는 데 필요한 열을 더한다
 - 열이나 표를 지우는 파일은 첫 SQL 앞에 `-- bot-migrate: contract after=<번호>`를 적는다. 없으면 배포 도구 `bot-migrate`가 적용을 거부한다([마이그레이션 계약](https://github.com/ai-workkit/bot-deploy/blob/main/docs/design/tasks/dp-migrate.md))
 - 서비스 역할에 필요한 권한
 
 | 표 | 권한 |
 |---|---|
-| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_at, claimed_at, finished_at, run_err)` |
+| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)` |
 | `approval_approvers` | `SELECT`, `INSERT` |
 
 - 같은 제안의 승인·거절은 제안 행 잠금(`FOR UPDATE`, read committed 고정)으로 줄 세운다
@@ -122,6 +121,7 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | `APPROVAL_PROPOSAL_API_CA_FILE` | 아니오 | PEM. 사내 CA |
 | `APPROVAL_OUTBOX_DIR` | 예 | 있는 폴더. 다른 사용자(other) 권한 없음 |
 | `APPROVAL_OTLP_TRACES_URL` | 예 | traces 경로까지 적은 주소 |
+| `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`(기본). 결정을 온톨로지에 보냄. 아래 「결정 보내기」 |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름이고 `APPROVAL_`로 시작하지 않는다
 - `_FILE`은 소유자만 읽는 일반 파일(0600)이어야 한다
@@ -178,7 +178,21 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 
 - 묻는 값: 클릭한 사람, 정의의 `approver_roles`, 소유 팀(`role_scope: target_owner`일 때). 요청과 응답 형식은 [docs/gate-api.md](docs/gate-api.md) 「역할 확인 API」
 - 200이고 `allowed`가 참이며 `role`이 물어본 역할일 때만 받는다. `allowed`가 거짓이면 `not_allowed`, 무응답과 그 밖의 응답은 `role_unavailable`이고 승인도 거절도 되지 않는다. 다시 누를 수 있다
-- 확인한 역할은 승인자와 함께 저장하고(`role_at_decision`), 승인과 거절의 실행 기록에 `bot.role_at_decision`으로 남긴다. 거절의 역할은 실행 기록에만 있다
+- 확인한 역할은 승인자와 함께 저장하고(`role_at_decision`), 승인과 거절의 실행 기록에 `bot.role_at_decision`으로 남긴다. 거절의 역할은 제안 행의 `rejected_role`에 저장한다
+
+### 결정 보내기
+
+`APPROVAL_SEND_DECISIONS=true`면 승인, 거절, 서명, 실패를 하나씩 온톨로지의 `POST /v1/proposals/<ID>/decisions`에 보낸다(`internal/service/decisions.go`). 주소와 키는 제안 API와 같고 형식은 [docs/gate-api.md](docs/gate-api.md) 「결정 기록 API」.
+
+- 보낼 결정을 따로 저장하지 않는다. 승인 상태에서 만들고(`approval.State.Decisions`), 어디까지 보냈는지만 `decisions_done`에 센다. 결정을 커밋한 것이 곧 보낼 것을 적은 것이라 온톨로지가 멈추거나 프로세스가 죽어도 빠지지 않는다
+- 승인과 서명은 보내기를 기다리지 않는다. 보내기에 실패해도 클릭의 결과와 승인 문서는 같다
+- 시작할 때, 클릭 뒤, 30초마다 남은 것을 보낸다. 제안 안에서는 일어난 순서대로 보내고 앞의 것이 실패하면 뒤의 것은 기다린다. 잇따라 세 제안이 실패하면 다음 차례까지 쉰다
+- 보냈다고 적기 전에 죽으면 같은 결정을 다시 보낸다. 복제본 둘이 함께 보낼 수도 있다. 온톨로지가 하나로 기록한다
+- 온톨로지가 `bad_request`, `unknown_proposal`, `proposal_closed`, `too_large`로 답하면 다시 보내지 않는다. 오류 로그와 `decision_refusal`에 남기고 다음 결정으로 넘어간다. 그 밖의 오류(무응답, 401, 403, 5xx, 코드가 없는 404)는 다시 보낸다
+- 원인을 고친 뒤 다시 보내려면 그 제안의 `decisions_done`을 0으로 바꾼다. 이미 기록한 결정은 늘지 않는다
+- 켜지 않으면 보내지 않고 시작할 때 한 번 알린다. 결정은 DB에 남으므로 나중에 켜면 밀린 것부터 보낸다. 온톨로지에 없는 옛 제안은 `unknown_proposal`, 역할 열이 생기기 전의 결정은 `bad_request`로 한 번 남고 끝난다
+- 서명한 문서를 넘기지 못한 제안은 `signed` 뒤에 `failed`(`delivery_failed`)를 보낸다
+- 선점한 뒤 결과를 적지 못한 제안(그 사이에 죽음, DB 오류)은 서명했는지 알 수 없어 승인까지만 보낸다. 온톨로지에서는 실행 결과가 오거나 기한이 지날 때까지 `pending`이다
 
 ### 이슈 대상의 소유 팀
 

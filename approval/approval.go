@@ -308,7 +308,7 @@ func (g *Gate) Reject(ctx context.Context, id, approver string) error {
 		return err
 	}
 	at := g.now()
-	if err := g.store.Reject(ctx, id, approver, at); err != nil {
+	if err := g.store.Reject(ctx, id, approver, role, at); err != nil {
 		if refusal(err) {
 			g.refuse(ctx, p, approver, approvals, err)
 		}

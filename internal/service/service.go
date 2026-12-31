@@ -72,6 +72,7 @@ type Deps struct {
 	Delivery   Delivery
 	Log        *slog.Logger
 	Now        func() time.Time // nil이면 time.Now
+	Decided    func()           // 결정이 저장됐을 수 있을 때 부른다. nil이면 부르지 않음
 }
 
 type server struct {
@@ -88,6 +89,9 @@ func New(d Deps) (http.Handler, error) {
 	}
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.Decided == nil {
+		d.Decided = func() {}
 	}
 	store, err := approval.NewJoinedStore(d.States, d.Source)
 	if err != nil {
@@ -355,6 +359,18 @@ func sourceError(e *entry, err error) (int, any) {
 	return fail(e, http.StatusServiceUnavailable, codeProposalUnavailable, err)
 }
 
+// deliver는 승인 문서를 넘긴다. 넘기지 못하면 그 사실을 적어 온톨로지에 실패로 알린다.
+func (s *server) deliver(ctx context.Context, id, envelope string) error {
+	err := s.Delivery.Deliver(ctx, id, []byte(envelope))
+	if err == nil {
+		return nil
+	}
+	if ferr := s.States.FailDelivery(ctx, id, s.Now()); ferr != nil {
+		err = errors.Join(err, fmt.Errorf("전달 실패 기록 실패: %w", ferr))
+	}
+	return err
+}
+
 // interact는 POST /v1/interactions다. 결과를 응답에 담아야 해 요청 안에서 끝까지 처리한다.
 func (s *server) interact(r *http.Request, body []byte, e *entry) (int, any) {
 	click, err := slackcb.ParseInteraction(body)
@@ -374,6 +390,7 @@ func (s *server) interact(r *http.Request, body []byte, e *entry) (int, any) {
 	// 부른 쪽이 먼저 끊어도 선점한 제안의 서명과 전달을 마친다.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), clickTimeout)
 	defer cancel()
+	defer s.Decided()
 	res, err := s.worker.Handle(ctx, slackcb.Job{Click: click, Approver: approver, ReceivedAt: s.Now()})
 	e.approvals, e.required = res.Approvals, res.Required
 
@@ -383,7 +400,7 @@ func (s *server) interact(r *http.Request, body []byte, e *entry) (int, any) {
 	}
 	if res.Envelope != "" {
 		// 결과 기록이 실패해도 서명은 끝났고 다시 발급하지 않으므로 전달한다.
-		if derr := s.Delivery.Deliver(ctx, click.ProposalID, []byte(res.Envelope)); derr != nil {
+		if derr := s.deliver(ctx, click.ProposalID, res.Envelope); derr != nil {
 			return done(outcomeFailed, codeDeliveryFailed, errors.Join(err, derr))
 		}
 		return done(outcomeSigned, "", err)

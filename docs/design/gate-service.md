@@ -168,16 +168,23 @@ SQLite는 스키마 판 3(#14에서 판 4).
 - 서비스 역할 권한은 그대로. `approval_approvers`의 `INSERT`는 표 전체에 주어짐. 거절의 역할을 DB에 두려면 `approval_proposals`의 열 단위 `UPDATE`를 넓혀야 해 실행 기록에만 남김
 - SQLite는 스키마 판 4. 판 1~3 파일은 `Open`에서 한 번에 올림
 
+`migrations/0006_approval_decisions.sql`(#13): `approval_proposals`에 `rejected_role`, `delivery_failed_at`, `decisions_done`, `decision_refusal`
+
+- 열을 더하기만 하므로 옛 코드도 그대로 돎. `pgstore.Open`의 확인 질의가 `decisions_done`을 읽어 0006이 빠진 DB면 시작하지 않음
+- 거절의 역할은 온톨로지가 필수로 받으므로 DB에 둠. 위 #14의 결정을 바꾼 것
+- 열 단위 `UPDATE` 권한이 늘어남(아래 「서비스 역할 권한」). 0006을 적용한 뒤, 새 실행 파일이 뜨기 전에 줘야 함
+- SQLite는 스키마 판 5
+
 ### 서비스 역할 권한
 
 `bot-deploy#24`에 넘기는 값. 이 저장소에서는 부여하지 않음.
 
 | 표 | 권한 |
 |---|---|
-| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_at, claimed_at, finished_at, run_err)` |
+| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)` |
 | `approval_approvers` | `SELECT`, `INSERT` |
 
-- `UPDATE`를 열로 좁히면 서비스 역할이 `required`, `expires_at`, 두 해시를 고치지 못함. `FOR UPDATE`는 열 하나의 `UPDATE` 권한이면 됨
+- `UPDATE`를 열로 좁히면 서비스 역할이 `required`, `expires_at`, 두 해시를 고치지 못함. `TestServiceRole_DocumentedGrants`가 이 권한만으로 저장소가 도는지 봄. `FOR UPDATE`는 열 하나의 `UPDATE` 권한이면 됨
 
 ### 오류와 실패 때 동작
 
@@ -244,6 +251,9 @@ func Join(t *testing.T, s approval.StateStore, c *Contents) approval.Store // Cr
 | 제안 내용을 DB에 두지 않음 | 0004를 빼거나 내용 열을 더함 | `TestSchema_StateColumnsOnly`, `TestStore_KeepsNoContent` |
 | 마이그레이션이 빠진 DB 거부 | `Open`의 확인 질의에서 `content_sha256`을 뺌 | `TestOpen_WithoutContentHash` |
 | 역할을 적지 못하는 DB 거부(#14) | `Open`의 확인 질의에서 `role_at_decision`을 뺌 | `TestOpen_WithoutRoleColumn` |
+| 결정의 순서와 셈(#13) | `FinishDecision`의 앞 번호 조건을 뺌, 오류 뒤에도 다음 결정을 보냄 | `TestDecisionContract/finish_decision_counts_in_order`, `TestDecisions_OutageKeepsApprovalAndOrder` |
+| 재시작 뒤 이어 보내기(#13) | 시작할 때 보내지 않음 | `TestDecisionSender_RetriesOnTickAndWake`, `TestDecisions_ResumeAfterRestart`, `TestBinary_SendsDecisionsAfterRestart` |
+| 영구 거부의 구분(#13) | 상태만 봄 | `TestDecide_RefusedOrRetry` |
 | 클릭 시점 역할 저장(#14) | `AddApproval`에 빈 역할을 넘김 | `TestApprove_RoleCheckerDecides`, `TestStoreContract/approve_keeps_role` |
 | 옛 행의 승인 거부 | 빈 해시를 통과시킴 | `TestMigrations_OldRowIsRefused`(Postgres), `TestOpen_UpgradesVersion2`(SQLite) |
 
@@ -255,7 +265,7 @@ func Join(t *testing.T, s approval.StateStore, c *Contents) approval.Store // Cr
 - `TestCommitReplyLost_NotRun`: 승인은 오류, `Run` 0회. 새 연결로 읽은 상태는 `Claimed=true`, `Finished=false`. 다른 사람의 다음 클릭은 `ErrAlreadyExecuted`이고 `Run`은 그대로 0회
 - `TestJoinedStore_RefusesChangedContent`: 일곱 필드를 하나씩 바꾼 표. 게이트 클릭이 `ErrProposalChanged`이고 승인자 0명, `Run` 0회
 - `TestJoinedStore_KeepsStoredConditions`: 접수 뒤 원본의 `Required`를 2에서 1로, 기한을 하루 뒤로, 카드 해시를 다른 값으로 바꿈. 첫 승인에서 실행되지 않고, 원래 기한이 지나면 `ErrExpired`
-- `TestSchema_StateColumnsOnly`: `information_schema.columns`(SQLite는 `PRAGMA table_info`)의 열 집합이 정확히 `id`, `expires_at`, `required`, `created_at`, `rejected_by`, `rejected_at`, `claimed_at`, `finished_at`, `run_err`, `card_sha256`, `content_sha256`
+- `TestSchema_StateColumnsOnly`: `information_schema.columns`(SQLite는 `PRAGMA table_info`)의 열 집합이 정확히 `id`, `expires_at`, `required`, `created_at`, `rejected_by`, `rejected_at`, `claimed_at`, `finished_at`, `run_err`, `card_sha256`, `content_sha256`(#13에서 0006의 네 열을 더함)
 - `TestStore_KeepsNoContent`: 여섯 필드에 서로 다른 표시 문자열을 넣어 접수, 승인, 결과 기록까지 마친 뒤 두 표의 행을 글자로 읽어 표시가 0건. SQLite는 DB 파일과 `-wal` 바이트에서 찾음
 - 재시작·풀 둘·겹치는 요청 시험은 지금 이름과 단언을 그대로 둠
 
@@ -526,6 +536,18 @@ type Handler struct {
 
 - `PolicyChecker` 구현은 아직 없음. 없이 이 액션을 켜면 `service.New`가 거부해 종료 코드 2
 
+### 결정 보내기 (#13)
+
+`internal/service/decisions.go`의 `DecisionSender`가 저장된 결정을 온톨로지의 제안 기록에 보냄. 형식은 `docs/gate-api.md` 「결정 기록 API」.
+
+- 보낼 것을 담는 테이블을 만들지 않음. 승인자 행, `rejected_at`, `finished_at`, `delivery_failed_at`에서 결정의 순서 있는 목록이 나옴(`approval.State.Decisions`). 목록은 뒤에만 늘어나므로 `decisions_done` 하나로 어디까지 보냈는지 셈. 결정과 보낼 것이 같은 행이라 둘이 어긋날 수 없음
+- `FinishDecision`은 `decisions_done`이 바로 앞 번호일 때만 고침. 복제본 둘이 같은 결정을 보내도 한 번만 셈
+- 클릭 처리 안에서 보내지 않음. 온톨로지의 지연이 버튼 응답과 서명에 들어오지 않게 함
+- 전달 실패는 서명 뒤의 다른 결정으로 둠. `signed`를 이미 보낸 뒤에 실패를 적어도 목록의 앞이 바뀌지 않음
+- 영구 거부는 상태와 코드를 함께 보고 판단함. 상태만 보면 결정 기록 API가 없는 온톨로지에 먼저 배포했을 때 밀린 결정을 모두 버림
+- 거부된 결정도 `decisions_done`에 세고 `decision_refusal`에 `<kind> <코드>`를 남김. 승인 상태는 그대로라 `decisions_done`을 되돌리면 다시 보냄
+- 기본은 끔. 켜기 전에 온톨로지가 결정 기록 API를 가진 판이어야 함
+
 ### 승인 문서 전달
 
 ```go
@@ -565,6 +587,7 @@ type Delivery interface {
 | `APPROVAL_PROPOSAL_API_CA_FILE` | 아니오 | PEM. 사내 CA |
 | `APPROVAL_OUTBOX_DIR` | 예 | 승인 문서 폴더 |
 | `APPROVAL_OTLP_TRACES_URL` | 예 | `otelrecord.NewProvider`의 `EndpointURL` |
+| `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`. 비우면 `false`이고 시작할 때 알림 |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름. 그 이름은 `APPROVAL_`로 시작하지 않음
 - 비밀값 파일은 소유자만 읽는 일반 파일(권한의 `0077` 비트가 0). 시드는 `signature.SeedFromFile`, `signature.SeedFromEnv`를 그대로 씀
@@ -734,6 +757,7 @@ git diff --exit-code origin/main -- signature
 - 실행 파일로 접수, 자기 승인 거부, 재시작, 내용 변경 거부, 서명, `Verifier` 검증까지 통과. 마지막 클릭의 원본 읽기는 3번
 - 내용 해시는 `shasum`, 요청 서명은 `openssl`로 다시 계산해 같은 값
 - pgx 5.13.0에서 `sslmode`를 비우거나 `prefer`면 평문 대체 접속이 생기고, `require`와 `verify-ca`는 `InsecureSkipVerify`가 참. 형식이 틀린 접속 문자열의 오류는 비밀번호를 `xxxxx`로 가림
+- 끝난 제안이 쌓였을 때 보낼 결정을 찾는 질의. 10만 건을 넣은 Postgres 컨테이너에서 0.14~0.58초(다른 작업이 함께 도는 기기). 느려지면 색인을 더함
 
 ## 확인 못 한 것
 

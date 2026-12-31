@@ -15,7 +15,7 @@ import (
 	"github.com/ai-workkit/bot-approval/approval"
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 const schema = `
 CREATE TABLE IF NOT EXISTS proposals (
@@ -29,7 +29,11 @@ CREATE TABLE IF NOT EXISTS proposals (
     finished_at   INTEGER NOT NULL DEFAULT 0,
     run_err       TEXT    NOT NULL DEFAULT '',
     card_sha256   TEXT    NOT NULL DEFAULT '',
-    content_sha256 TEXT   NOT NULL DEFAULT ''
+    content_sha256 TEXT   NOT NULL DEFAULT '',
+    rejected_role TEXT    NOT NULL DEFAULT '',
+    delivery_failed_at INTEGER NOT NULL DEFAULT 0,
+    decisions_done INTEGER NOT NULL DEFAULT 0,
+    decision_refusal TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS approvals (
     proposal_id TEXT    NOT NULL REFERENCES proposals(id),
@@ -39,7 +43,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     role_at_decision TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (proposal_id, approver)
 );
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;
 `
 
 // upgradeV1은 판 1 파일에 카드 해시 열을 더한다. 그 전에 만든 제안은 해시가 비어 있어 서명되지 않는다.
@@ -64,6 +68,15 @@ PRAGMA user_version = 3;
 const upgradeV3 = `
 ALTER TABLE approvals ADD COLUMN role_at_decision TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 4;
+`
+
+// upgradeV4는 판 4 파일에 결정을 온톨로지에 보내는 데 필요한 열을 더한다. 열의 뜻은 migrations/0006_approval_decisions.sql과 같다.
+const upgradeV4 = `
+ALTER TABLE proposals ADD COLUMN rejected_role TEXT NOT NULL DEFAULT '';
+ALTER TABLE proposals ADD COLUMN delivery_failed_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE proposals ADD COLUMN decisions_done INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE proposals ADD COLUMN decision_refusal TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 5;
 `
 
 // Store는 SQLite 파일에 승인 상태를 둔다. 제안 내용은 담지 않는다.
@@ -107,15 +120,19 @@ func (s *Store) prepare(ctx context.Context) error {
 			return err
 		}
 	case 1:
-		if _, err := tx.ExecContext(ctx, upgradeV1+upgradeV2+upgradeV3); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV1+upgradeV2+upgradeV3+upgradeV4); err != nil {
 			return err
 		}
 	case 2:
-		if _, err := tx.ExecContext(ctx, upgradeV2+upgradeV3); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV2+upgradeV3+upgradeV4); err != nil {
 			return err
 		}
 	case 3:
-		if _, err := tx.ExecContext(ctx, upgradeV3); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV3+upgradeV4); err != nil {
+			return err
+		}
+	case 4:
+		if _, err := tx.ExecContext(ctx, upgradeV4); err != nil {
 			return err
 		}
 	case schemaVersion:
@@ -129,6 +146,14 @@ func (s *Store) prepare(ctx context.Context) error {
 func (s *Store) Close() error { return s.db.Close() }
 
 func fromNano(n int64) time.Time { return time.Unix(0, n).UTC() }
+
+// happened는 저장한 시각이다. 0은 일어나지 않은 일이라 제로값이다.
+func happened(nano int64) time.Time {
+	if nano == 0 {
+		return time.Time{}
+	}
+	return fromNano(nano)
+}
 
 // inTx는 즉시 잠금 트랜잭션에서 f를 돌리고, 오류가 없으면 커밋한다.
 func (s *Store) inTx(ctx context.Context, f func(tx *sql.Tx) error) error {
@@ -166,11 +191,11 @@ VALUES (?,?,?,?,?,?)`,
 func (s *Store) Get(ctx context.Context, id string) (approval.State, error) {
 	var st approval.State
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var expires, rejectedAt, claimedAt, finishedAt int64
+		var expires, rejectedAt, claimedAt, finishedAt, failedAt int64
 		err := tx.QueryRowContext(ctx, `SELECT id, expires_at, required, card_sha256, content_sha256,
-rejected_by, rejected_at, claimed_at, finished_at, run_err
+rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done
 FROM proposals WHERE id=?`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA256, &st.ContentSHA256,
-			&st.RejectedBy, &rejectedAt, &claimedAt, &finishedAt, &st.RunErr)
+			&st.RejectedBy, &st.RejectedRole, &rejectedAt, &claimedAt, &finishedAt, &st.RunErr, &failedAt, &st.DecisionsDone)
 		if errors.Is(err, sql.ErrNoRows) {
 			return approval.ErrUnknownProposal
 		}
@@ -181,18 +206,20 @@ FROM proposals WHERE id=?`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA
 		st.Rejected = rejectedAt != 0
 		st.Claimed = claimedAt != 0
 		st.Finished = finishedAt != 0
+		st.RejectedAt, st.FinishedAt, st.DeliveryFailedAt = happened(rejectedAt), happened(finishedAt), happened(failedAt)
 
-		rows, err := tx.QueryContext(ctx, "SELECT approver, role_at_decision FROM approvals WHERE proposal_id=? ORDER BY seq", id)
+		rows, err := tx.QueryContext(ctx, "SELECT approver, role_at_decision, approved_at FROM approvals WHERE proposal_id=? ORDER BY seq", id)
 		if err != nil {
 			return err
 		}
 		defer rows.Close() //nolint:errcheck // rows.Err가 반복 중 오류를 돌려줌
 		for rows.Next() {
 			var who, role string
-			if err := rows.Scan(&who, &role); err != nil {
+			var at int64
+			if err := rows.Scan(&who, &role, &at); err != nil {
 				return err
 			}
-			st.Approvers, st.Roles = append(st.Approvers, who), append(st.Roles, role)
+			st.Approvers, st.Roles, st.ApprovedAt = append(st.Approvers, who), append(st.Roles, role), append(st.ApprovedAt, happened(at))
 		}
 		return rows.Err()
 	})
@@ -257,7 +284,7 @@ func (s *Store) AddApproval(ctx context.Context, id, approver, role string, at t
 	return approvals, claimed, nil
 }
 
-func (s *Store) Reject(ctx context.Context, id, approver string, at time.Time) error {
+func (s *Store) Reject(ctx context.Context, id, approver, role string, at time.Time) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		var claimedAt, rejectedAt int64
 		err := tx.QueryRowContext(ctx, "SELECT claimed_at, rejected_at FROM proposals WHERE id=?", id).Scan(&claimedAt, &rejectedAt)
@@ -273,7 +300,7 @@ func (s *Store) Reject(ctx context.Context, id, approver string, at time.Time) e
 		case rejectedAt != 0:
 			return nil
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE proposals SET rejected_by=?, rejected_at=? WHERE id=?", approver, at.UnixNano(), id)
+		_, err = tx.ExecContext(ctx, "UPDATE proposals SET rejected_by=?, rejected_role=?, rejected_at=? WHERE id=?", approver, role, at.UnixNano(), id)
 		return err
 	})
 }
@@ -283,10 +310,19 @@ func (s *Store) Finish(ctx context.Context, id string, runErr error, at time.Tim
 	if runErr != nil {
 		msg = runErr.Error()
 	}
+	return s.updateOne(ctx, id, "선점 전이거나 이미 결과가 있음",
+		"UPDATE proposals SET finished_at=?, run_err=? WHERE id=? AND claimed_at!=0 AND finished_at=0", at.UnixNano(), msg, id)
+}
+
+func (s *Store) FailDelivery(ctx context.Context, id string, at time.Time) error {
+	return s.updateOne(ctx, id, "서명 전이거나 이미 전달 실패를 적음",
+		"UPDATE proposals SET delivery_failed_at=? WHERE id=? AND finished_at!=0 AND run_err='' AND delivery_failed_at=0", at.UnixNano(), id)
+}
+
+// updateOne은 제안 하나를 고친다. 고친 행이 없으면 없는 제안이거나 conflict다.
+func (s *Store) updateOne(ctx context.Context, id, conflict, query string, args ...any) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			"UPDATE proposals SET finished_at=?, run_err=? WHERE id=? AND claimed_at!=0 AND finished_at=0",
-			at.UnixNano(), msg, id)
+		res, err := tx.ExecContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -305,6 +341,35 @@ func (s *Store) Finish(ctx context.Context, id string, runErr error, at time.Tim
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("선점 전이거나 이미 결과가 있음: %s", id)
+		return fmt.Errorf("%s: %s", conflict, id)
 	})
+}
+
+// 선점한 제안의 승인 수는 required와 같아 승인자를 세지 않는다. 끝난 제안이 쌓여도 한 번 훑는 데 그친다.
+func (s *Store) UnsentDecisions(ctx context.Context, after string, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM proposals
+WHERE id > ? AND decisions_done < (rejected_at!=0) + (finished_at!=0) + (delivery_failed_at!=0)
+    + CASE WHEN claimed_at!=0 THEN required ELSE (SELECT COUNT(*) FROM approvals WHERE proposal_id = proposals.id) END
+ORDER BY id LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // rows.Err가 반복 중 오류를 돌려줌
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// FinishDecision은 바로 앞까지 보낸 제안만 고친다. 같은 결정을 보낸 프로세스가 둘이어도 한 번만 센다.
+func (s *Store) FinishDecision(ctx context.Context, id string, seq int, refusal string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE proposals
+SET decisions_done=?1, decision_refusal=CASE WHEN ?2='' THEN decision_refusal ELSE ?2 END
+WHERE id=?3 AND decisions_done=?1-1`, seq, refusal, id)
+	return err
 }

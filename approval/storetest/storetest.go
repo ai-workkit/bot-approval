@@ -88,7 +88,7 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 		if _, claimed, err := s.AddApproval(ctx, "none", "a", "", at); !errors.Is(err, approval.ErrUnknownProposal) || claimed {
 			t.Fatalf("없는 제안 승인: claimed=%v %v", claimed, err)
 		}
-		if err := s.Reject(ctx, "none", "a", at); !errors.Is(err, approval.ErrUnknownProposal) {
+		if err := s.Reject(ctx, "none", "a", "", at); !errors.Is(err, approval.ErrUnknownProposal) {
 			t.Fatalf("없는 제안 거절: %v", err)
 		}
 		if err := s.Finish(ctx, "none", nil, at); !errors.Is(err, approval.ErrUnknownProposal) {
@@ -150,7 +150,7 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 
 	run("approve_after_reject", func(t *testing.T, s approval.Store) {
 		seed(t, s, 1)
-		if err := s.Reject(ctx, "p1", "a", at); err != nil {
+		if err := s.Reject(ctx, "p1", "a", "", at); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := s.AddApproval(ctx, "p1", "b", "", at); !errors.Is(err, approval.ErrRejected) {
@@ -161,17 +161,17 @@ func Run(t *testing.T, open func(t *testing.T) approval.Store) {
 	run("reject_after_claim", func(t *testing.T, s approval.Store) {
 		seed(t, s, 1)
 		approve(t, s, "a")
-		if err := s.Reject(ctx, "p1", "b", at); !errors.Is(err, approval.ErrAlreadyExecuted) {
+		if err := s.Reject(ctx, "p1", "b", "", at); !errors.Is(err, approval.ErrAlreadyExecuted) {
 			t.Fatalf("선점 뒤 거절을 받음: %v", err)
 		}
 	})
 
 	run("reject_twice", func(t *testing.T, s approval.Store) {
 		seed(t, s, 1)
-		if err := s.Reject(ctx, "p1", "a", at); err != nil {
+		if err := s.Reject(ctx, "p1", "a", "", at); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Reject(ctx, "p1", "b", at); err != nil {
+		if err := s.Reject(ctx, "p1", "b", "", at); err != nil {
 			t.Fatalf("둘째 거절이 오류: %v", err)
 		}
 		if r := get(t, s); !r.Rejected || r.RejectedBy != "a" {

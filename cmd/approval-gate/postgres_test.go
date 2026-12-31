@@ -6,7 +6,9 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-workkit/bot-approval/internal/pgtest"
 	"github.com/ai-workkit/bot-approval/internal/service"
@@ -21,6 +23,7 @@ func TestPostgres_ProposeApproveSign(t *testing.T) {
 	h := newHarness(t)
 	delete(h.env, "APPROVAL_SQLITE_PATH")
 	h.env["APPROVAL_STORE"] = "postgres"
+	h.env["APPROVAL_SEND_DECISIONS"] = "true"
 	h.env["APPROVAL_DATABASE_URL_ENV"] = "TEST_DATABASE_URL"
 	h.env["TEST_DATABASE_URL"] = pgtest.NewDB(t)
 	other := maps.Clone(h.env)
@@ -65,6 +68,20 @@ func TestPostgres_ProposeApproveSign(t *testing.T) {
 		t.Fatalf("문서 %d개", len(docs))
 	}
 	h.verify(docs[0])
+	// 둘이 같은 결정을 보낼 수 있다. 빠진 결정은 없어야 한다.
+	deadline := time.Now().Add(20 * time.Second)
+	for !slices.Contains(h.decided(3), "signed") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	a.stop()
 	b.stop()
+	approvals := 0
+	for _, d := range slices.Compact(slices.Sorted(slices.Values(h.decided(3)))) {
+		if strings.HasPrefix(d, "approval ") {
+			approvals++
+		}
+	}
+	if !slices.Contains(h.decided(3), "signed") || approvals != 2 {
+		t.Fatalf("결정 %v\n%s\n%s", h.decided(3), a.log, b.log)
+	}
 }

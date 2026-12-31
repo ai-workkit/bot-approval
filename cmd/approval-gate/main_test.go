@@ -62,6 +62,8 @@ type harness struct {
 	badOrigin error               // 원본이 받은 요청의 서명 오류
 	members   map[string][]string // 팀 → 구성원. 가짜 역할 확인 API가 씀
 	rolesDown bool
+	down      bool     // 결정 기록 API가 503으로 답함
+	decisions []string // 결정 기록 API가 받은 본문. 503으로 답한 것은 빠짐
 	traces    atomic.Int32
 }
 
@@ -209,6 +211,16 @@ func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost && r.URL.Path == "/v1/authz/role-check" {
 		h.serveRoleCheck(w, body)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/proposals/prop-0001/decisions" {
+		if h.down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"code":"record_unavailable"}`)
+			return
+		}
+		h.decisions = append(h.decisions, string(body))
+		_, _ = io.WriteString(w, `{"status":"pending"}`)
 		return
 	}
 	if name, ok := strings.CutPrefix(r.URL.Path, "/v1/issues/issue:"); ok && originIssues[name] != "" {
@@ -564,6 +576,94 @@ func TestBinary_RoleCheck(t *testing.T) {
 	if h.badOrigin != nil {
 		t.Fatalf("온톨로지 요청 서명: %v", h.badOrigin)
 	}
+}
+
+// decided는 결정 기록 API가 받은 결정의 종류와 사람이다. n개가 될 때까지 기다린다.
+func (h *harness) decided(n int) []string {
+	h.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		h.mu.Lock()
+		bodies := slices.Clone(h.decisions)
+		h.mu.Unlock()
+		if len(bodies) >= n || time.Now().After(deadline) {
+			var out []string
+			for _, body := range bodies {
+				var d struct {
+					Kind  string `json:"kind"`
+					Actor string `json:"actor"`
+					Role  string `json:"role"`
+					At    int64  `json:"at"`
+				}
+				if err := json.Unmarshal([]byte(body), &d, json.RejectUnknownMembers(true)); err != nil || d.At < time.Now().Add(-time.Hour).Unix() {
+					h.t.Fatalf("결정 본문 %s %v", body, err)
+				}
+				out = append(out, strings.TrimSpace(d.Kind+" "+d.Actor+" "+d.Role))
+			}
+			return out
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (h *harness) setDown(down bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.down = down
+}
+
+var allDecisions = []string{"approval person:alice member", "approval person:bob member", "signed"}
+
+// 온톨로지가 결정을 기록하지 못하는 동안에도 승인 문서가 나가고, 다시 시작하면 밀린 결정을 보낸다.
+func TestBinary_SendsDecisionsAfterRestart(t *testing.T) {
+	h := newHarness(t)
+	h.env["APPROVAL_SEND_DECISIONS"] = "true"
+	h.setDown(true)
+	p := h.start(h.env)
+	_, body := p.propose()
+	value := buttonValue(t, body)
+	p.approve(alice, value)
+	code, body := p.approve(bob, value)
+	want(t, code, body, 200, `{"outcome":"signed","code":"","approvals":2,"required":2}`)
+	if n := len(documents(t, h.outbox)); n != 1 {
+		t.Fatalf("문서 %d개", n)
+	}
+	p.stop()
+	if !strings.Contains(p.log.String(), "결정을 보내지 못함") {
+		t.Fatalf("실패 로그가 없음\n%s", p.log)
+	}
+
+	h.setDown(false)
+	p = h.start(h.env)
+	if got := h.decided(3); !slices.Equal(got, allDecisions) {
+		t.Fatalf("결정 %v\n%s", got, p.log)
+	}
+	p.stop()
+	p = h.start(h.env)
+	p.stop()
+	if got := h.decided(3); len(got) != 3 {
+		t.Fatalf("끝난 결정을 다시 보냄: %v", got)
+	}
+}
+
+// 켜지 않으면 보내지 않고 시작할 때 알린다. 나중에 켜면 그동안의 결정을 보낸다.
+func TestBinary_DecisionsOffByDefault(t *testing.T) {
+	h := newHarness(t)
+	flow(t, h)
+	if got := h.decided(0); len(got) != 0 {
+		t.Fatalf("켜지 않았는데 보냄: %v", got)
+	}
+	p := h.start(h.env)
+	p.stop()
+	if n := strings.Count(p.log.String(), "APPROVAL_SEND_DECISIONS"); n != 1 {
+		t.Fatalf("알림 %d번\n%s", n, p.log)
+	}
+	h.env["APPROVAL_SEND_DECISIONS"] = "true"
+	p = h.start(h.env)
+	if got := h.decided(3); !slices.Equal(got, allDecisions) {
+		t.Fatalf("결정 %v\n%s", got, p.log)
+	}
+	p.stop()
 }
 
 func TestBinary_LogsHideSecretsAndContent(t *testing.T) {
