@@ -525,6 +525,19 @@ type Handler struct {
   - 돌려받은 역할은 `approval_approvers.role_at_decision`과 `approval`·`rejected` 사건의 `Role`에 남김
 - `approval.RefusalCode(err error) string`(신규, `approval/event.go`): `botrecord`의 코드 표를 옮기고 `role_unavailable`, `expired`를 더함. `botrecord`는 이 함수를 부르고 지금 남기는 값은 그대로
 
+### 서명 직전 확인 (#13)
+
+`approval.Handler.Recheck`와 `internal/service/signcheck.go`. 기본은 끔이고 규칙 파일에서 액션마다 켬.
+
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 묻는 곳 | 온톨로지의 새 API | GitHub 읽기 토큰을 쥔 프로세스를 늘리지 않음. `sign` 규칙도 온톨로지 저장소를 읽어야 함 |
+| 시점 | 승인을 더하기 직전, 클릭마다 | 선점한 뒤에 확인하면 온톨로지가 잠깐 멈춘 것만으로 제안이 실패로 끝남. 앞선 승인자도 이미 바뀐 대상을 승인하지 않음 |
+| 게이트 안의 자리 | 기한, 카드, 자기 승인, 역할 다음 | 거부할 클릭이 온톨로지를 부르지 않음. 거부가 `refused` 사건으로 남음 |
+| 온톨로지의 판정을 믿는 범위 | 버전과 돌린 규칙의 목록을 고정한 정의와 견줌 | 정의가 다르거나 규칙을 모르는 판이 답해도 통과로 읽지 않음 |
+| 켜는 방법 | 규칙 파일의 `sign_check` | 켜지 않은 액션의 동작은 그대로임. 온톨로지에 API가 생긴 뒤 액션마다 켤 수 있음 |
+| 정책 승인 | 쓰지 않음 | `PolicyChecker`를 채우면 `post_review_comment`를 켤 수 있게 됨. 켤지는 #15에서 사람이 정함 |
+
 ### 정책 승인 (#15)
 
 `approval/policy.go`의 `Gate.ApprovePolicy`. 접수(`internal/service/policy.go`)가 부름.
@@ -653,7 +666,7 @@ type Delivery interface {
 
 | 파일 | 모양 | 검사 |
 |---|---|---|
-| 규칙 | `{"create_issue":{"min_approvals":1,"skip_sign_rules":true}}` | 적은 액션만 켜짐. `min_approvals`는 정의의 `approvals`~16. `sign` 단계 규칙이 있으면 `skip_sign_rules`가 있어야 함. 승인자 명단은 적지 않음(#14) |
+| 규칙 | `{"create_issue":{"min_approvals":1,"skip_sign_rules":true}}` | 적은 액션만 켜짐. `min_approvals`는 정의의 `approvals`~16. `sign` 단계 규칙이 있으면 `sign_check`나 `skip_sign_rules`가 있어야 함. 승인자 명단은 적지 않음(#14) |
 | 사용자 | `{"T0001/U0001":"person:alice"}` | 값은 `person:<id>` |
 | 소유 팀(#30) | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"}}` | 키 형식, 팀은 `team:<slug>`. 구성원은 적지 않음(#14). `role_scope: target_owner`인 액션을 켰는데 파일이 없으면 시작하지 않음 |
 

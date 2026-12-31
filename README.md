@@ -36,9 +36,10 @@
 - Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
 - 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
 - 발행한 컨테이너 이미지와 OCI 차트. 만드는 코드와 발행 워크플로는 있고 아직 발행하지 않음(아래 「이미지와 차트」)
-- 서명 직전 검증 규칙(정의의 `stages`에 있는 `sign`) 실행, 파라미터의 필수 여부와 범위 확인(#13). 규칙이 있는 액션은 규칙 파일에 `skip_sign_rules`를 적어야 켜짐
-- `bind_sha`가 있는 액션(`open_pr`, `post_review_comment`, `promote_deploy`, `rollback_deploy`)의 승인(#13). 클릭 시점의 커밋을 읽을 곳이 없어 접수하지 않음
-- 이슈 밖의 `role_scope: target_owner` 액션(`mute_alert`, `unmute_alert`, `dismiss_review_comment` 등)의 승인(#13). 소유 팀을 찾을 곳이 없어 클릭을 `owner_unknown`으로 거부함
+- 서명 직전 확인에 답하는 온톨로지 API(`GET /v1/proposals/<ID>/sign-check`). 게이트 쪽만 있어(#13) 규칙 파일에 `sign_check`를 적은 액션은 그 API가 생길 때까지 `sign_check_unavailable`로 승인되지 않음
+- 파라미터의 필수 여부와 범위 확인(#13)
+- `bind_sha`가 있는 액션(`open_pr`, `post_review_comment`, `promote_deploy`, `rollback_deploy`)의 실제 승인(#13). 사람이 승인하는 셋은 `sign_check`를 켜면 접수하지만 위 API와 아래 소유 팀이 없어 승인까지 가지 못함
+- 이슈 밖의 `role_scope: target_owner` 액션(`open_pr`, `promote_deploy`, `mute_alert`, `dismiss_review_comment` 등)의 승인(#13). 소유 팀을 찾을 곳이 없어 클릭을 `owner_unknown`으로 거부함
 - 실제 차단 장치 연동, 만료 지난 항목 청소와 해제, 배포 승인·이슈 생성 실행: `bot-guard` 실행기 담당
 
 ## 저장소
@@ -154,12 +155,12 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | `approver_roles` | 클릭한 사람이 이 중 하나를 가져야 함. 사람 승인이 있는 정의에 비어 있으면 시작하지 않음 |
 | `role_scope` | `target_owner`면 대상의 소유 팀 안의 역할만 셈 |
 | `self_approval`, `distinct` | `forbid`, `true`만 받음. 게이트는 자기 승인과 같은 사람의 두 번째 승인을 늘 거부함 |
-| `bind_sha` | `none`이 아니면 접수하지 않음. 클릭 시점의 커밋을 읽는 코드가 없음 |
+| `bind_sha` | `none`이 아니면 규칙 파일에 `sign_check`를 적은 액션만 접수함. 클릭할 때마다 지금 커밋을 읽어 제안의 `bound_sha`와 다르면 거부함. 아래 「서명 직전 확인」 |
 | `expires_in` | 접수한 때부터의 기한 상한. 제안의 기한이 더 길면 줄임 |
 
 - 규칙 파일에 적은 액션만 켜진다. 나머지 정의의 제안은 `unknown_action`
 - 시작하지 않는 경우: 정의에 없는 액션, `min_approvals`가 정의의 `approvals`보다 적거나 16을 넘음, `risk: high`인데 정의의 승인 수가 2 미만, `post_review_comment` 밖의 정의가 `approvals: 0`
-- `sign` 단계 규칙이 있는 액션은 `"skip_sign_rules":true`를 적어야 켜진다. 규칙을 돌리는 코드가 없다는 것을 알고 켰다는 표시다. 규칙이 없는 액션에 적으면 시작하지 않는다
+- `sign` 단계 규칙이 있는 액션은 `"sign_check":true`나 `"skip_sign_rules":true` 가운데 하나를 적어야 켜진다. 앞은 클릭할 때마다 규칙을 확인하고, 뒤는 규칙을 돌리지 않고 승인받는다는 것을 알고 켰다는 표시다. 둘을 함께 적거나, 건너뛸 규칙이 없는데 뒤를 적거나, 확인할 규칙도 커밋도 없는데 앞을 적으면 시작하지 않는다
 - 사람 승인이 없는 `post_review_comment`는 `"min_approvals":0`만 받는다. 적어도 지금 실행 파일은 시작하지 않는다(아래 「정책 승인」)
 
 정의를 바꿀 때:
@@ -167,6 +168,17 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - `defs/ontology-commits.txt`에 `ontology` main의 커밋을 한 줄에 하나 적고 `sh scripts/pins.sh`로 `defs/actions.json`을 만든다. 손으로 고치지 않는다. `yq`(mikefarah 4), `jq` 1.7 이상, 네트워크가 필요하다
 - 커밋 목록은 `bot-guard`의 `defs/ontology-commits.txt`와 같게 둔다. 다르면 실행기가 `unknown_action_type`으로 거부하는 문서를 낼 수 있다
 - `TestDefinitions_Pinned`의 표를 함께 고친다. CI는 `sh scripts/pins.sh --check`로 사본을 다시 만들어 견준다
+
+### 서명 직전 확인
+
+규칙 파일에 `"sign_check":true`를 적은 액션은 승인 클릭마다 온톨로지의 `GET /v1/proposals/<ID>/sign-check`에 묻는다(`internal/service/signcheck.go`, `internal/proposalapi/signcheck.go`). 승인 수를 채우는 마지막 클릭도 같으므로 서명은 늘 방금 확인한 제안에만 한다. 형식은 [docs/gate-api.md](docs/gate-api.md) 「서명 직전 확인 API」.
+
+- 지금 커밋이 `bound_sha`와 다르면 `sha_mismatch`, 정의의 `sign` 단계 규칙에 어긋나면 `sign_rule_refused`로 거부한다
+- 무응답, 오래된 값(`stale`), 다른 버전의 정의로 한 판정, 정의에 있는데 돌리지 않은 규칙, 커밋이 필요한데 빈 커밋은 모두 `sign_check_unavailable`이다. 확인하지 못한 것을 통과로 보지 않는다
+- 어느 쪽이든 승인으로 세지 않고 제안은 그대로 둔다. 앞에서 받은 승인도 남아 다시 누를 수 있다
+- 기한, 카드, 자기 승인, 역할을 통과한 클릭만 묻는다. 거절은 묻지 않는다
+- 확인한 뒤 서명하기까지의 짧은 사이에 바뀐 커밋은 잡지 못한다. 실행기가 실행 직전에 다시 본다
+- 정책 승인은 이 설정을 쓰지 않고 아래의 `PolicyChecker`를 쓴다
 
 ### 정책 승인
 
@@ -345,7 +357,7 @@ gate.Register("block_ip", h)
 - `bot.role_at_decision`은 `Handler.Roles`가 확인한 역할이다. `Approvers`만 쓰는 핸들러의 사건에는 없다
 - 없는 제안에 대한 클릭은 붙일 trace가 없어 기록하지 않는다
 - 거부는 `bot.execution_status=success`다. 게이트가 정해진 대로 거부한 정상 처리이고 거부 수는 `bot.refusal`로 센다
-- 거부 코드: `self_approval`, `not_allowed`, `owner_unknown`, `sha_mismatch`, `duplicate_click`, `already_executed`, `rejected`, `card_mismatch`, `role_unavailable`, `other`. 오류 문구에는 SHA 같은 값이 섞이므로 코드만 남긴다
+- 거부 코드: `self_approval`, `not_allowed`, `owner_unknown`, `sha_mismatch`, `duplicate_click`, `already_executed`, `rejected`, `card_mismatch`, `role_unavailable`, `sign_rule_refused`, `sign_check_unavailable`, `other`. 오류 문구에는 SHA 같은 값이 섞이므로 코드만 남긴다
 - `approval`과 `executed`·`failed`는 한 번의 클릭에서 이 순서로 두 건이 나온다
 - span 이름은 `bot.run bot-approval`이다
 

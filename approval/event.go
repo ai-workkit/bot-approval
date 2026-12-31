@@ -84,7 +84,7 @@ func refusal(err error) bool {
 	for _, target := range []error{
 		ErrNotAllowed, ErrSelfApproval, ErrSHAMismatch, ErrExpired,
 		ErrDuplicateClick, ErrAlreadyExecuted, ErrRejected, ErrUnknownAction, ErrCardMismatch,
-		ErrRoleUnavailable,
+		ErrRoleUnavailable, ErrSignRule, ErrSignCheckUnavailable,
 	} {
 		if errors.Is(err, target) {
 			return true
@@ -107,6 +107,8 @@ var refusalCodes = []struct {
 	{ErrRejected, "rejected"},
 	{ErrCardMismatch, "card_mismatch"},
 	{ErrRoleUnavailable, "role_unavailable"},
+	{ErrSignRule, "sign_rule_refused"},
+	{ErrSignCheckUnavailable, "sign_check_unavailable"},
 	{ErrExpired, "expired"},
 }
 

@@ -62,6 +62,7 @@ type harness struct {
 	badOrigin error               // 원본이 받은 요청의 서명 오류
 	members   map[string][]string // 팀 → 구성원. 가짜 역할 확인 API가 씀
 	rolesDown bool
+	signCheck string            // 서명 직전 확인 API의 답. 비면 404
 	down      bool              // 결정 기록 API가 503으로 답함
 	decisions []string          // 결정 기록 API가 받은 본문. 503으로 답한 것은 빠짐
 	evidence  map[string]string // viewer → 그 사람에게 보이는 근거. 없는 사람이 물으면 503
@@ -236,6 +237,10 @@ func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 			`"target":"issue:`+name+`","params":{"issue":"issue:`+name+`"},"attachments":[],"reason":"고침","bound_sha":"",`+
 			`"requested_by":"bot:ops-board","on_behalf_of":"person:carol","expires_at":`+strconv.FormatInt(h.expires, 10)+
 			`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}`)
+		return
+	}
+	if h.signCheck != "" && r.URL.Path == "/v1/proposals/prop-0001/sign-check" {
+		_, _ = io.WriteString(w, h.signCheck)
 		return
 	}
 	if r.URL.Path != "/v1/proposals/prop-0001" {
@@ -629,6 +634,46 @@ func TestBinary_RoleCheck(t *testing.T) {
 	}
 
 	h.setRoles(false, "person:alice", "person:bob")
+	code, body = p.approve(bob, value)
+	want(t, code, body, 200, `{"outcome":"signed","code":"","approvals":2,"required":2}`)
+	p.stop()
+	if h.badOrigin != nil {
+		t.Fatalf("온톨로지 요청 서명: %v", h.badOrigin)
+	}
+}
+
+// sign_check를 켠 액션은 마지막 승인 때도 온톨로지에 다시 묻는다. 이 API가 없는 온톨로지에서는 승인되지 않는다.
+func TestBinary_SignCheck(t *testing.T) {
+	h := newHarness(t)
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rules, []byte(`{"create_issue":{"min_approvals":2,"sign_check":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.env["APPROVAL_RULES_FILE"] = rules
+	answer := func(refused string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.signCheck = `{"proposal_id":"prop-0001","action_type_version":"` + createVersion + `","checked":["container_allowed","no_open_duplicate","no_customer_data"],` +
+			`"refused":"` + refused + `","current_sha":"","stale":false}`
+	}
+	p := h.start(h.env)
+	code, body := p.propose()
+	if code != 201 {
+		t.Fatalf("접수 %d %s\n%s", code, body, p.log)
+	}
+	value := buttonValue(t, body)
+	code, body = p.approve(alice, value)
+	want(t, code, body, 503, `{"code":"sign_check_unavailable"}`)
+	answer("")
+	code, body = p.approve(alice, value)
+	want(t, code, body, 200, `{"outcome":"recorded","code":"","approvals":1,"required":2}`)
+	answer("no_open_duplicate")
+	code, body = p.approve(bob, value)
+	want(t, code, body, 200, `{"outcome":"refused","code":"sign_rule_refused","approvals":1,"required":2}`)
+	if n := len(documents(t, h.outbox)); n != 0 {
+		t.Fatalf("문서 %d개", n)
+	}
+	answer("")
 	code, body = p.approve(bob, value)
 	want(t, code, body, 200, `{"outcome":"signed","code":"","approvals":2,"required":2}`)
 	p.stop()

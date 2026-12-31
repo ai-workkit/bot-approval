@@ -45,6 +45,7 @@ const (
 	codeProposalUnavailable = "proposal_unavailable"
 	codeStoreUnavailable    = "store_unavailable"
 	codeRoleUnavailable     = "role_unavailable"
+	codeSignCheckFailed     = "sign_check_unavailable"
 	codeWrongApp            = "wrong_app"
 	codeUnknownUser         = "unknown_user"
 	codeSignFailed          = "sign_failed"
@@ -71,6 +72,7 @@ type Deps struct {
 	Roles      RoleSource
 	Issues     IssueSource       // nil이면 close_issue를 승인할 수 없다
 	Policy     PolicyChecker     // nil이면 정책 승인 액션을 켤 수 없다
+	Sign       SignChecker       // nil이면 규칙 파일에 sign_check를 적은 액션을 켤 수 없다
 	Recorder   approval.Recorder // nil이면 기록하지 않음
 	AppID      string            // 승인 앱의 api_app_id
 	CallerKeys map[string][]reqauth.Key
@@ -119,13 +121,20 @@ func New(d Deps) (http.Handler, error) {
 		if policy && d.Policy == nil {
 			return nil, fmt.Errorf("service: %q는 sign 단계 규칙과 지금 커밋을 확인할 PolicyChecker 없이 켤 수 없음", action)
 		}
+		var recheck func(context.Context, approval.Proposal) (string, error)
+		if rule.SignCheck {
+			if d.Sign == nil {
+				return nil, fmt.Errorf("service: %q는 sign 단계 규칙과 지금 커밋을 확인할 SignChecker 없이 켤 수 없음", action)
+			}
+			recheck = signRecheck{checker: d.Sign, card: roles.shownCard, files: d.Files}.check
+		}
 		publisher := d.Files.publisher[action]
 		if publisher && d.Envelopes == nil {
 			// 받아 주면 그 문서가 bot-guard 폴더로 간다.
 			return nil, fmt.Errorf("service: %q는 게시기가 실행하는 액션이라 APPROVAL_ENVELOPE_API 없이 켤 수 없음", action)
 		}
 		// 발급기가 있어 Run은 불리지 않는다. 실행은 승인 문서를 검증하는 쪽이 한다.
-		gate.Register(action, approval.Handler{Roles: roles, MinApprovals: rule.MinApprovals, Policy: policy, KeepEnvelope: publisher})
+		gate.Register(action, approval.Handler{Roles: roles, Recheck: recheck, MinApprovals: rule.MinApprovals, Policy: policy, KeepEnvelope: publisher})
 	}
 	s := &server{Deps: d, store: store, gate: gate, worker: &slackcb.Worker{Gate: gate}, verifier: verifier}
 
@@ -286,8 +295,8 @@ func (s *server) propose(r *http.Request, body []byte, e *entry) (int, any) {
 	}
 	rule, enabled := s.Files.Rules[p.Action]
 	policy := enabled && rule.policy()
-	if p.BoundSHA != "" && !policy {
-		// 클릭 시점의 커밋을 다시 읽는 코드가 없어 받아도 승인될 수 없다.
+	if p.BoundSHA != "" && !policy && !rule.SignCheck {
+		// 클릭 시점의 커밋을 읽지 않는 액션이라 받아도 승인될 수 없다.
 		return fail(e, http.StatusUnprocessableEntity, codeBoundSHAUnsupported, nil)
 	}
 	c, err := s.Signer.Card(p)
@@ -309,6 +318,9 @@ func (s *server) propose(r *http.Request, body []byte, e *entry) (int, any) {
 	}
 	if sub.BindSHA != bindNone && p.BoundSHA == "" {
 		return fail(e, http.StatusUnprocessableEntity, codeInvalidProposal, errors.New("정의가 요구하는 bound_sha가 없음"))
+	}
+	if sub.BindSHA == bindNone && p.BoundSHA != "" {
+		return fail(e, http.StatusUnprocessableEntity, codeBoundSHAUnsupported, nil)
 	}
 	p.CardSHA256 = sum
 	if !existing {
@@ -455,6 +467,8 @@ func (s *server) refused(e *entry, res approval.Result, err error) (int, any) {
 		return fail(e, http.StatusNotFound, codeUnknownProposal, nil)
 	case errors.Is(err, approval.ErrRoleUnavailable):
 		return fail(e, http.StatusServiceUnavailable, codeRoleUnavailable, err)
+	case errors.Is(err, approval.ErrSignCheckUnavailable):
+		return fail(e, http.StatusServiceUnavailable, codeSignCheckFailed, err)
 	case approval.RefusalCode(err) != "other" || errors.Is(err, approval.ErrUnknownAction):
 		e.outcome, e.code = outcomeRefused, approval.RefusalCode(err)
 		return http.StatusOK, outcomeBody{Outcome: e.outcome, Code: e.code, Approvals: res.Approvals, Required: res.Required}

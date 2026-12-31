@@ -9,7 +9,7 @@
 | `runtime` | `GET /v1/approvals/<제안 ID>/envelope` | 게시기가 실행하는 액션의 승인 문서 읽기. `APPROVAL_ENVELOPE_API=true`일 때만 있음 |
 | 없음(인증 없음) | `GET /healthz`, `GET /readyz` | 살아 있는지, 저장소를 읽는지 |
 
-`approval-gate`가 부르는 것(호출자 `approval`): 온톨로지의 제안 API `GET /v1/proposals/<ID>`, 이슈 조회 API `GET /v1/issues/<Issue 객체 ID>`, 역할 확인 API `POST /v1/authz/role-check`, 결정 기록 API `POST /v1/proposals/<ID>/decisions`.
+`approval-gate`가 부르는 것(호출자 `approval`): 온톨로지의 제안 API `GET /v1/proposals/<ID>`, 이슈 조회 API `GET /v1/issues/<Issue 객체 ID>`, 역할 확인 API `POST /v1/authz/role-check`, 서명 직전 확인 API `GET /v1/proposals/<ID>/sign-check`, 결정 기록 API `POST /v1/proposals/<ID>/decisions`.
 
 ## 요청 서명
 
@@ -64,7 +64,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 409 | `proposal_conflict` | 같은 ID가 있는데 내용이나 카드가 다름, 이미 선점·거절됨, 기한 지남 |
 | 422 | `invalid_proposal` | 원본 응답의 필드 누락·형식, 요청자 규칙 위반, `traceparent` 없음, 카드를 만들 수 없는 인자 |
 | 422 | `unknown_action` | 켜진 액션의 정의에 `(action, version)`이 없음 |
-| 422 | `bound_sha_unsupported` | `bound_sha`가 있음. 클릭 시점의 커밋을 다시 읽는 코드가 없음 |
+| 422 | `bound_sha_unsupported` | `bound_sha`가 있는데 규칙 파일에 `sign_check`가 없거나 정의의 `bind_sha`가 `none`임 |
 | 422 | `card_too_large`, `expired` | 카드가 Slack 상한을 넘음, 기한 지남 |
 | 503 | `proposal_unavailable`, `store_unavailable` | 원본이나 DB 오류. 다시 부르면 됨 |
 
@@ -84,7 +84,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 200 | `recorded` | | 승인을 기록함. 수가 모자람 |
 | 200 | `signed` | | 승인 문서를 발급하고 전달함. 게시기가 실행하는 액션이면 저장함 |
 | 200 | `rejected` | | 거절함. `approvals`, `required`는 0 |
-| 200 | `refused` | `self_approval`, `not_allowed`, `owner_unknown`, `duplicate_click`, `already_executed`, `rejected`, `card_mismatch`, `sha_mismatch`, `expired`, `other` | 게이트가 거부함. `owner_unknown`은 이슈 대상의 소유 팀이 설정에 없거나 온톨로지에 이슈가 없어 아무도 승인·거절할 수 없음 |
+| 200 | `refused` | `self_approval`, `not_allowed`, `owner_unknown`, `duplicate_click`, `already_executed`, `rejected`, `card_mismatch`, `sha_mismatch`, `sign_rule_refused`, `expired`, `other` | 게이트가 거부함. `owner_unknown`은 이슈 대상의 소유 팀이 설정에 없거나 온톨로지에 이슈가 없어 아무도 승인·거절할 수 없음 |
 | 200 | `failed` | `sign_failed`, `delivery_failed` | 제안이 처리됨으로 끝남. 새 제안이 필요함 |
 | 200 | `confirm` | | 승인하지 않고 근거를 보임. 아래 「승인 전에 보이는 근거」 |
 | 200 | `confirm` | `evidence_changed` | 앞에서 본 뒤 근거가 바뀌어 승인하지 않고 다시 보임 |
@@ -93,6 +93,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 404 | | `unknown_proposal` | 접수하지 않은 제안 |
 | 409 | | `proposal_changed` | 원본 내용이 접수 때와 다름 |
 | 503 | | `proposal_unavailable`, `role_unavailable`, `store_unavailable` | 판단하지 못함. 다시 누르면 됨. 커밋 응답만 잃은 경우의 다음 클릭은 `already_executed`이고 새 제안이 필요함 |
+| 503 | | `sign_check_unavailable` | 지금 커밋이나 서명 단계 규칙을 확인하지 못해 승인하지 않음. 다시 누르면 됨 |
 | 503 | | `evidence_unavailable` | 근거를 읽지 못해 승인하지 않음. 다시 누르면 됨 |
 
 - `confirm`과 `evidence_unavailable`은 `APPROVAL_SHOW_EVIDENCE=true`일 때만 나옴
@@ -210,6 +211,27 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 - 200이고 `allowed`가 참이며 `role`이 물어본 `roles`에 있을 때만 승인·거절을 받음
 - 200이고 `allowed`가 거짓, `role`이 빈 글자면 `not_allowed`
 - 그 밖은 모두 `role_unavailable`: 무응답, 200이 아닌 상태(404 포함), 빠진 필드, `null`, 중복 키, 두 필드가 어긋난 응답
+- 다시 시도하지 않음(요청 시간 제한 2초, 본문 256KiB 이하, 리다이렉트는 따라가지 않음). 답을 캐시하지 않음
+
+## 서명 직전 확인 API
+
+규칙 파일에 `sign_check`를 적은 액션을 승인할 때 클릭마다 묻는다. 주소와 키는 제안 API와 같다. 온톨로지에 아직 없어 이 저장소가 요청하는 형식이다.
+
+`GET /v1/proposals/prop-0001/sign-check`
+
+```json
+{"proposal_id":"prop-0001","action_type_version":"0123456789abcdef","checked":["repo_allowed"],"refused":"",
+ "current_sha":"0123456789abcdef0123456789abcdef01234567","stale":false}
+```
+
+- 온톨로지는 물을 때마다 그 제안의 정의에서 `stages`에 `sign`이 있는 규칙을 모두 다시 돌리고 대상의 지금 커밋을 읽음. 기록한 제안의 커밋(`bound_sha`)을 돌려주면 안 됨
+- 여섯 필드 모두 필수, `null`과 중복 키 거부, 모르는 필드는 무시. `proposal_id`는 요청한 값과 같아야 함
+- `action_type_version`은 판정에 쓴 정의의 버전. 승인자가 본 카드의 버전과 다르면 쓰지 않음
+- `checked`는 돌린 규칙의 ID. 게이트가 고정한 정의의 `sign` 단계 규칙이 모두 있어야 함
+- `refused`는 어긋난 규칙의 ID이고 없으면 빈 글자. `validation:`을 붙이지 않음. 거부하면 뒤의 규칙은 돌리지 않아도 됨
+- `current_sha`는 대상의 지금 커밋. 정의의 `bind_sha`가 `none`이면 빈 글자
+- `stale`은 규칙이나 커밋을 읽은 객체가 신선도 목표를 넘겼는지
+- `refused`가 있으면 `sign_rule_refused`, 커밋이 다르면 `sha_mismatch`. 그 밖에 통과가 아닌 것은 모두 `sign_check_unavailable`(무응답, 404를 포함해 200이 아닌 상태, `stale`이 참, 형식 오류)
 - 다시 시도하지 않음(요청 시간 제한 2초, 본문 256KiB 이하, 리다이렉트는 따라가지 않음). 답을 캐시하지 않음
 
 ## 결정 기록 API
