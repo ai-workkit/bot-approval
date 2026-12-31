@@ -1,0 +1,105 @@
+{{- $image := printf "%s:%s" .Values.image.repository .Values.image.tag -}}
+{{- $db := .Values.database -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot-approval
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "bot-approval.selector" . | nindent 4 }}
+spec:
+  # 승인 문서 볼륨을 파드 하나만 씀. 두 판이 겹치지 않게 앞 파드를 내린 뒤 띄움
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "bot-approval.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bot-approval.selector" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # 볼륨의 폴더는 다른 사용자도 읽을 수 있어 게이트가 거부함. 그 안에 소유자 전용 폴더를 만듦
+        - name: prepare-outbox
+          image: {{ $image | quote }}
+          args: [prepare-outbox]
+          env:
+            - &outbox {name: APPROVAL_OUTBOX_DIR, value: /var/lib/approval/documents}
+          securityContext: &security
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: &resources {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - &outboxMount {name: outbox, mountPath: /var/lib/approval}
+      containers:
+        - name: approval-gate
+          image: {{ $image | quote }}
+          env:
+            - *outbox
+            - {name: APPROVAL_LISTEN, value: "0.0.0.0:8080"}
+            - {name: APPROVAL_STORE, value: postgres}
+            - {name: APPROVAL_DATABASE_URL_ENV, value: DATABASE_URL}
+            - name: DATABASE_URL
+              value: "host={{ $db.host }} port={{ $db.port }} dbname={{ $db.name }} user={{ $db.user }} sslmode=verify-full sslrootcert=/etc/approval/ca/database.crt"
+            - name: PGPASSWORD
+              {{- include "bot-approval.secretEnv" .Values.secrets.databasePassword | nindent 14 }}
+            - {name: APPROVAL_KEY_ID, value: {{ .Values.keyID | quote }}}
+            - {name: APPROVAL_SEED_ENV, value: SIGNING_SEED}
+            - name: SIGNING_SEED
+              {{- include "bot-approval.secretEnv" .Values.secrets.seed | nindent 14 }}
+            - {name: APPROVAL_MAX_TTL_SECS, value: {{ int .Values.maxTTLSecs | quote }}}
+            - {name: APPROVAL_RULES_FILE, value: /etc/approval/config/rules.json}
+            - {name: APPROVAL_USERS_FILE, value: /etc/approval/config/users.json}
+            {{- if .Values.owners }}
+            - {name: APPROVAL_OWNERS_FILE, value: /etc/approval/config/owners.json}
+            {{- end }}
+            - {name: APPROVAL_SLACK_APP_ID, value: {{ .Values.slackAppID | quote }}}
+            - {name: APPROVAL_CALLER_KEYS_ENV, value: CALLER_KEYS}
+            - name: CALLER_KEYS
+              {{- include "bot-approval.secretEnv" .Values.secrets.callerKeys | nindent 14 }}
+            - {name: APPROVAL_PROPOSAL_API_URL, value: {{ .Values.proposalAPI.url | quote }}}
+            - {name: APPROVAL_PROPOSAL_API_CA_FILE, value: /etc/approval/ca/proposal-api.crt}
+            - {name: APPROVAL_PROPOSAL_API_KEY_ENV, value: PROPOSAL_API_KEY}
+            - name: PROPOSAL_API_KEY
+              {{- include "bot-approval.secretEnv" .Values.secrets.proposalAPIKey | nindent 14 }}
+            - {name: APPROVAL_OTLP_TRACES_URL, value: {{ .Values.otlpTracesURL | quote }}}
+            - {name: APPROVAL_SEND_DECISIONS, value: {{ .Values.sendDecisions | quote }}}
+            - {name: APPROVAL_ENVELOPE_API, value: {{ .Values.envelopeAPI | quote }}}
+            - {name: APPROVAL_SHOW_EVIDENCE, value: {{ .Values.showEvidence | quote }}}
+          ports:
+            - {name: http, containerPort: 8080}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            timeoutSeconds: 5
+          securityContext: *security
+          resources: *resources
+          volumeMounts:
+            - *outboxMount
+            - {name: config, mountPath: /etc/approval/config, readOnly: true}
+            - {name: ca, mountPath: /etc/approval/ca, readOnly: true}
+      volumes:
+        - name: outbox
+          persistentVolumeClaim: {claimName: {{ .Values.outbox.existingClaim | default "bot-approval-outbox" | quote }}}
+        - name: config
+          configMap: {name: bot-approval}
+        # CA Secret에 개인 키가 함께 있을 수 있어 인증서만 붙임
+        - name: ca
+          projected:
+            sources:
+              - secret:
+                  name: {{ $db.caSecret.name | quote }}
+                  items: [{key: {{ $db.caSecret.key | quote }}, path: database.crt}]
+              - secret:
+                  name: {{ .Values.proposalAPI.caSecret.name | quote }}
+                  items: [{key: {{ .Values.proposalAPI.caSecret.key | quote }}, path: proposal-api.crt}]

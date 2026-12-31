@@ -44,7 +44,11 @@ type configError struct{ error }
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	err := run(ctx, log)
+	command := run
+	if len(os.Args) > 1 {
+		command = prepareOutbox
+	}
+	err := command(ctx, log)
 	stop()
 	if err == nil {
 		return
@@ -54,6 +58,19 @@ func main() {
 		os.Exit(exitConfig)
 	}
 	os.Exit(exitFailure)
+}
+
+// prepareOutbox는 승인 문서 폴더를 소유자 전용으로 만든다. 볼륨의 폴더는 다른 사용자 권한이 있을 수 있어
+// 차트가 그 아래 폴더를 이 명령으로 만든다. 있는 폴더의 권한은 바꾸지 않고 시작할 때 검사한다.
+func prepareOutbox(context.Context, *slog.Logger) error {
+	dir := os.Getenv("APPROVAL_OUTBOX_DIR")
+	if len(os.Args) != 2 || os.Args[1] != "prepare-outbox" || dir == "" {
+		return configError{errors.New("사용: APPROVAL_OUTBOX_DIR=<폴더> approval-gate [prepare-outbox]")}
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return nil
 }
 
 // stateStore는 승인 상태와, 켰을 때 게시기가 읽어 갈 승인 문서를 함께 두는 저장소다.

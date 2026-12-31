@@ -1,0 +1,58 @@
+# 비운 값은 필수다. 형식은 values.schema.json. 비밀값은 두지 않고 Secret 이름과 키만 적는다
+
+# 태그는 <태그>@sha256:<다이제스트>만 받음. 발행한 차트에는 같은 커밋의 이미지가 들어 있음
+image:
+  repository: ghcr.io/ai-workkit/bot-approval
+  tag: ""
+
+# 서명 키 이름과 승인 문서의 최대 유효 시간. bot-guard의 guard.toml과 맞춤
+keyID: ""
+maxTTLSecs: 3600
+slackAppID: ""
+
+# APPROVAL_RULES_FILE, _USERS_FILE, _OWNERS_FILE의 내용. 소유 팀 승인을 쓰지 않으면 owners를 비움
+rules: {}
+users: {}
+owners: {}
+
+# 온톨로지 API. 이미지에 시스템 인증서가 없어 CA가 필요함
+proposalAPI:
+  url: ""
+  caSecret: {name: "", key: ca.crt}
+otlpTracesURL: ""
+
+# 비밀번호는 secrets.databasePassword에서 PGPASSWORD로 줌
+database:
+  host: ""
+  port: 5432
+  name: runtime
+  user: bot_approval
+  caSecret: {name: "", key: ca.crt}
+
+secrets:
+  seed: {name: "", key: ""}
+  callerKeys: {name: "", key: ""}
+  proposalAPIKey: {name: "", key: ""}
+  databasePassword: {name: "", key: ""}
+
+# README의 같은 이름 설정. 켜기 전에 필요한 것도 README에 있음
+sendDecisions: false
+envelopeAPI: false
+showEvidence: false
+
+# bot-guard가 읽을 승인 문서. existingClaim을 비우면 차트가 만듦
+outbox:
+  existingClaim: ""
+  storageClass: ""
+  size: 1Gi
+
+# 게이트와 오가는 파드의 라벨. 같은 네임스페이스에서 찾음
+network:
+  ontology: {podLabels: {}, port: 8443}
+  runtime: {podLabels: {}}
+  database: {podLabels: {}, port: 5432}
+  collector: {podLabels: {}, port: 4318}
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}

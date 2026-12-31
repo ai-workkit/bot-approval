@@ -1,0 +1,15 @@
+{{- if not .Values.outbox.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bot-approval-outbox
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "bot-approval.selector" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.outbox.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests: {storage: {{ .Values.outbox.size | quote }}}
+{{- end }}
