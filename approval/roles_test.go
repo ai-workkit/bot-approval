@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 type roleFunc func(p Proposal, approver string) error
@@ -114,5 +116,40 @@ func TestAuthorize_WithoutRolesOrApprovers(t *testing.T) {
 	}
 	if err := g.Reject(ctx, "p1", "lead-a"); !errors.Is(err, ErrNotAllowed) {
 		t.Fatalf("거절: %v", err)
+	}
+}
+
+// CheckCard는 ApproveCard가 거부할 클릭을 같은 이유로 거부하고, 통과한 클릭도 승인으로 세지 않는다.
+func TestCheckCard(t *testing.T) {
+	g, c, rec := eventGate(t, 2, nil)
+	for range 2 {
+		got, err := g.CheckCard(ctx, "p1", "lead-a", "abc", "")
+		if err != nil || got.Proposal.ID != "p1" || len(got.Approvers) != 0 {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+	wantKinds(t, rec, EventProposed)
+	if res, err := g.Approve(ctx, "p1", "lead-a", "abc"); err != nil || res.Approvals != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	refused := func(approver, sha, card string, want error) {
+		t.Helper()
+		before := len(rec.events)
+		if _, err := g.CheckCard(ctx, "p1", approver, sha, card); !errors.Is(err, want) {
+			t.Fatalf("%v, 원하는 오류 %v", err, want)
+		}
+		if last := rec.events[len(rec.events)-1]; len(rec.events) != before+1 || last.Kind != EventRefused || last.Actor != approver || !errors.Is(last.Err, want) {
+			t.Fatalf("기록 %+v", rec.events[before:])
+		}
+	}
+	refused("lead-a", "abc", "", ErrDuplicateClick)
+	refused("dev", "abc", "", ErrSelfApproval)
+	refused("stranger", "abc", "", ErrNotAllowed)
+	refused("lead-b", "def", "", ErrSHAMismatch)
+	refused("lead-b", "abc", strings.Repeat("0", 64), ErrCardMismatch)
+	c.t = c.t.Add(24 * time.Hour)
+	refused("lead-b", "abc", "", ErrExpired)
+	if _, err := g.CheckCard(ctx, "p2", "lead-a", "abc", ""); !errors.Is(err, ErrUnknownProposal) {
+		t.Fatal(err)
 	}
 }

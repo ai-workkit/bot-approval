@@ -25,11 +25,13 @@ const (
 type Click struct {
 	ProposalID string
 	CardSHA256 string // 누른 카드의 해시
-	Decision   Decision
-	TeamID     string // 조직 설치로 team이 null이면 user.team_id
-	UserID     string
-	DedupeKey  string // api_app_id/team/user/action_id/action_ts
-	AppID      string // api_app_id
+	// EvidenceSHA256은 근거를 본 뒤 누른 승인 버튼에만 있다. 카드의 버튼이면 빈 값이다.
+	EvidenceSHA256 string
+	Decision       Decision
+	TeamID         string // 조직 설치로 team이 null이면 user.team_id
+	UserID         string
+	DedupeKey      string // api_app_id/team/user/action_id/action_ts
+	AppID          string // api_app_id
 }
 
 type blockActions struct {
@@ -88,8 +90,8 @@ func ParseInteraction(payload []byte) (Click, error) {
 	default:
 		return Click{}, badPayload("모르는 action_id")
 	}
-	cardSHA256, proposalID, err := card.ParseButtonValue(a.Value)
-	if err != nil {
+	evidenceSHA256, cardSHA256, proposalID, err := card.ParseApproveValue(a.Value)
+	if err != nil || (d == Reject && evidenceSHA256 != "") {
 		return Click{}, badPayload("value 형식 오류")
 	}
 	if p.User.ID == "" || a.ActionTS == "" || p.APIAppID == "" {
@@ -103,12 +105,13 @@ func ParseInteraction(payload []byte) (Click, error) {
 		return Click{}, badPayload("팀 ID 없음")
 	}
 	return Click{
-		ProposalID: proposalID,
-		CardSHA256: cardSHA256,
-		Decision:   d,
-		TeamID:     team,
-		UserID:     p.User.ID,
-		DedupeKey:  p.APIAppID + "/" + team + "/" + p.User.ID + "/" + a.ActionID + "/" + a.ActionTS,
-		AppID:      p.APIAppID,
+		ProposalID:     proposalID,
+		CardSHA256:     cardSHA256,
+		EvidenceSHA256: evidenceSHA256,
+		Decision:       d,
+		TeamID:         team,
+		UserID:         p.User.ID,
+		DedupeKey:      p.APIAppID + "/" + team + "/" + p.User.ID + "/" + a.ActionID + "/" + a.ActionTS,
+		AppID:          p.APIAppID,
 	}, nil
 }

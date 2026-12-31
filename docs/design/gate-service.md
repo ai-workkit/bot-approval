@@ -575,6 +575,29 @@ type Handler struct {
 - 문서에는 `reason`과 인자가 들어 있어, 제안 내용을 DB에 두지 않는다는 #22의 규칙에서 기한이 있는 예외임. `guard` 액션에는 그대로 지켜짐
 - 지운 행의 바이트는 Postgres의 `VACUUM`이나 SQLite의 페이지 재사용 전까지 파일에 남을 수 있음
 
+### 승인자에게 보이는 근거 (ontology#33)
+
+`internal/service/evidence.go`, `card/evidence.go`, `internal/proposalapi/evidence.go`. 기본은 끔.
+
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 보이는 자리 | 누른 사람에게만 보이는 글(ephemeral). 관문이 넘긴 payload의 `response_url`로 보냄 | 근거는 사람마다 볼 수 있는 만큼만 옴. 방의 카드에 넣으면 못 보는 사람에게도 보임. 버튼 결과를 이미 이 자리에 보내고 있음 |
+| 모달 | 쓰지 않음 | `views.open`은 Slack 토큰으로 부름. 게이트에는 토큰이 없고 관문에는 앱 수준 토큰만 있어 어느 쪽에서 열든 비밀값이 늘어남. `response_url`은 토큰이 필요 없음 |
+| 보내는 쪽 | 게이트는 글만 만들어 답에 담음 | 직접 보내면 서명 키를 가진 프로세스가 바깥으로 나가는 길이 생김. 접수의 카드도 글만 돌려줌 |
+| 승인 시점 | 첫 클릭은 근거를 보이고 두 번째 클릭이 승인 | 첫 클릭에 승인하면 근거를 볼 때는 이미 늦음 |
+| 근거를 봤다는 표시 | 두 번째 버튼의 값에 본 근거의 해시. 누를 때 다시 읽어 견줌 | 상태를 DB에 두지 않음. 본 뒤에 바뀐 근거와 다른 사람이 본 버튼을 함께 걸러 냄 |
+| 읽지 못할 때 | `evidence_unavailable`, 승인하지 않음 | 근거 없이 승인되는 길을 만들지 않음. 저장한 것이 없어 다시 누르면 됨 |
+| 거절 | 근거를 기다리지 않음 | 실행을 막는 결정이라 온톨로지가 멈춰도 할 수 있어야 함 |
+
+- 근거를 읽기 전에 `Gate.CheckCard`로 `ApproveCard`와 같은 검사(기한, 카드, 자기 승인, 역할, 중복)를 함. 거부될 클릭에는 전과 같은 이유로 답하고 근거를 내주지 않음. 승인으로 세지 않으며, 두 번째 클릭은 `ApproveCard`가 처음부터 다시 봄
+- 두 번째 클릭은 근거의 해시를 먼저 견줌. 같으면 바로 승인으로 넘어가고 다르면 검사를 거쳐 다시 보임
+- 해시에는 상한에 걸려 보이지 않은 값도 들어감. `observed_at`은 다시 읽기만 해도 바뀌어 넣지 않음
+- 시간: 근거를 읽고 보이는 일 전체 1.5초. 온톨로지의 기한은 1초이고 관문은 2초까지 기다리고 ack까지 3초 안에 끝냄. 두 번째 클릭의 승인은 전처럼 10초까지 마치므로, 온톨로지가 느리면 관문이 먼저 끊고 승인은 반영될 수 있음
+- 근거의 글은 모두 `plain_text`. 카드와 같은 이스케이프를 쓰고 바깥 글자는 라벨 뒤에만 와서 줄을 새로 만들지 못함
+- 500바이트, 24000바이트는 읽기 쉽게 고른 설계 값. Slack 상한(section 3000자, 블록 50개)과 카드의 상한(40000바이트) 안에 듦
+- `runtime` 키로 볼 수 있는 것이 늘어남. 기다리는 제안의 근거 가운데 그 제안을 승인할 수 있는 사람에게 보이는 값. 클릭을 꾸며 낼 수 있는 키라 승인은 전부터 할 수 있었지만 온톨로지의 값은 볼 수 없었음. 켜기 전에 받아들일지 정해야 함
+- `bot-runtime`이 할 일: `confirm`을 ack하고 `ephemeral_message`를 `response_url`로 보냄. 지금 버튼 결과가 지나는 `button_reply`는 DB 표라 이 글을 넣을 수 없음. 관문이 직접 보내면 `hooks.slack.com`으로 나가는 길이 관문에도 필요함
+
 ### 승인 문서 전달
 
 정의의 `executor`가 `guard`인 액션에만 씀.
@@ -618,6 +641,7 @@ type Delivery interface {
 | `APPROVAL_OTLP_TRACES_URL` | 예 | `otelrecord.NewProvider`의 `EndpointURL` |
 | `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`. 비우면 `false`이고 시작할 때 알림 |
 | `APPROVAL_ENVELOPE_API` | 아니오 | `true`, `false`. 비우면 `false` |
+| `APPROVAL_SHOW_EVIDENCE` | 아니오 | `true`, `false`. 비우면 `false` |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름. 그 이름은 `APPROVAL_`로 시작하지 않음
 - 비밀값 파일은 소유자만 읽는 일반 파일(권한의 `0077` 비트가 0). 시드는 `signature.SeedFromFile`, `signature.SeedFromEnv`를 그대로 씀
@@ -735,6 +759,17 @@ type Delivery interface {
 | 모르는 실행기 거부(#52) | `executor` 검사 삭제 | `TestDefinitions_Executor` |
 | 모자란 권한으로 켜지 않음(#52) | `PrepareEnvelopes`의 권한 검사 삭제 | `TestPrepareEnvelopes_MissingGrant` |
 | 기한이 지난 문서 삭제(#52) | `SweepEnvelopes`를 돌리지 않음 | `TestPostgres_SweepsExpiredEnvelopes`, `TestDeleteExpiredEnvelopes` |
+| 근거를 보기 전에 승인하지 않음(ontology#33) | `interact`에서 `confirmEvidence`를 부르지 않음 | `TestEvidence_ShownBeforeApproval`, `TestBinary_ShowEvidence` |
+| 본 뒤에 바뀐 근거로 승인하지 않음(ontology#33) | 근거 해시를 견주지 않음 | `TestEvidence_ChangedAfterSeen` |
+| 다른 사람이 본 버튼으로 승인하지 않음(ontology#33) | 해시에서 `Viewer`를 뺌 | `TestEvidenceSHA256` |
+| 근거를 읽지 못하면 승인하지 않음(ontology#33) | `Evidence`의 오류를 무시함 | `TestEvidence_UnreadableIsNotApproved` |
+| 근거가 없는 답을 빈 근거로 읽지 않음(ontology#33) | `Client.Evidence`의 검사를 하나씩 뺌 | `TestEvidence_Refuses` |
+| 승인할 수 없는 사람에게 근거를 내주지 않음(ontology#33) | `CheckCard`를 부르지 않음 | `TestEvidence_RefusedClickSeesNothing` |
+| 누른 사람이 볼 수 있는 값만 보임(ontology#33) | `viewer`를 다른 값으로 바꿈 | `TestEvidence_ViewerIsTheClicker` |
+| 관문의 기한 안에 답함(ontology#33) | `confirmTimeout`을 뺌(시험이 끝나지 않음) | `TestEvidence_AnswersWithinGatewayDeadline` |
+| 근거의 값을 카드, 로그, DB에 남기지 않음(ontology#33) | 요청 로그에 답을 넣음 | `TestEvidence_ValuesStayInTheAnswer`, `TestBinary_ShowEvidence` |
+| 바깥 글자가 Slack 문법이나 다른 줄이 되지 않음(ontology#33) | 이스케이프 삭제 | `TestNewEvidence_ExternalTextStaysText` |
+| Slack 상한을 지키고 줄인 것을 알림(ontology#33) | 상한이나 안내문 삭제 | `TestNewEvidence_FitsSlackLimits` |
 | 권한이 넓은 비밀값 파일 거부 | 권한 검사 삭제 | `TestConfig_RejectsReadableSecretFile` |
 | 비밀값을 로그와 오류에 남기지 않음 | 오류에 읽은 값을 넣음 | `TestConfig_ErrorsHideSecrets`, `TestBinary_LogsHideSecretsAndContent` |
 | 설정 오타 거부 | 모르는 키 검사 삭제 | `TestConfig_RejectsUnknownKey` |
@@ -802,6 +837,8 @@ git diff --exit-code origin/main -- signature
 
 - 실제 Slack이 Socket Mode로 보내는 버튼 payload의 크기와 모양. 문서의 예로만 확인
 - 관문을 거친 전체 응답 시간이 Slack의 3초 안에 드는지
+- 실제 Slack에서 근거를 보이는 글의 모양과, 누른 사람에게만 보이는 글의 버튼을 눌렀을 때의 payload. Slack 문서는 `is_ephemeral`이 참인 예를 보이지 않음. 게이트는 `message`를 읽지 않으므로 없어도 됨
+- 실제 온톨로지와 이어 근거를 읽는 것. 가짜 서버로 시험함
 - 쿠버네티스에서 Secret 볼륨의 파일 권한. 소스 코드로만 확인
 - PgBouncer transaction 모드에서 `pgstore`의 동작. `bot-deploy#25`에서 확인
 - 네트워크 파일 시스템에서 `rename`과 폴더 `fsync`의 보장 [미확인]. 승인 문서 폴더는 로컬 디스크에 둠
@@ -817,7 +854,8 @@ git diff --exit-code origin/main -- signature
 
 - Socket Mode의 메시지 모양과 검증: https://docs.slack.dev/apis/events-api/using-socket-mode
 - `block_actions` payload의 `message`: https://docs.slack.dev/reference/interaction-payloads/block_actions-payload
-- 버튼 응답 3초: https://docs.slack.dev/interactivity/handling-user-interaction
+- 버튼 응답 3초, `response_url`(30분 동안 5번, 기본이 누른 사람에게만 보임): https://docs.slack.dev/interactivity/handling-user-interaction
+- 버튼 글 75자, 값 2000자: https://docs.slack.dev/reference/block-kit/block-elements/button-element
 - Postgres `DROP COLUMN`과 표 다시 쓰기: https://www.postgresql.org/docs/18/sql-altertable.html
 - `FOR UPDATE`에 필요한 권한: https://www.postgresql.org/docs/18/sql-select.html
 - SQLite `DROP COLUMN`: https://www.sqlite.org/lang_altertable.html

@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+var testEvidence = strings.Repeat("ef", 32)
+
 func TestParseBlockAction(t *testing.T) {
 	rep := func(old, new string) string { return form(strings.Replace(goodPayload, old, new, 1)) }
 	value := `"value":"` + testCard + `:p1"`
@@ -27,6 +29,9 @@ func TestParseBlockAction(t *testing.T) {
 		{"해시 없는 옛 형식", rep(value, `"value":"p1"`), Click{}, true},
 		{"제안 ID 129바이트", rep(value, `"value":"`+testCard+`:`+strings.Repeat("a", 129)+`"`), Click{}, true},
 		{"제안 ID 128바이트", rep(value, `"value":"`+testCard+`:`+strings.Repeat("a", 128)+`"`), Click{ProposalID: strings.Repeat("a", 128), CardSHA256: testCard, Decision: Approve, TeamID: "T1", UserID: "U1", DedupeKey: "A1/T1/U1/approval.approve/1766400000.123456", AppID: "A1"}, false},
+		{"근거를 본 승인", rep(value, `"value":"evidence:`+testEvidence+`:`+testCard+`:p1"`), Click{ProposalID: "p1", CardSHA256: testCard, EvidenceSHA256: testEvidence, Decision: Approve, TeamID: "T1", UserID: "U1", DedupeKey: "A1/T1/U1/approval.approve/1766400000.123456", AppID: "A1"}, false},
+		{"근거를 본 거절", strings.Replace(rep(value, `"value":"evidence:`+testEvidence+`:`+testCard+`:p1"`), "approval.approve", "approval.reject", 1), Click{}, true},
+		{"근거 해시가 짧음", rep(value, `"value":"evidence:abab:`+testCard+`:p1"`), Click{}, true},
 		{"user.id 없음", rep(`"user":{"id":"U1",`, `"user":{`), Click{}, true},
 		{"action_ts 없음", rep(`,"action_ts":"1766400000.123456"`, ``), Click{}, true},
 		{"api_app_id 없음", rep(`"api_app_id":"A1",`, ``), Click{}, true},
