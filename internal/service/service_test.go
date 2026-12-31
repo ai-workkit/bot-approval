@@ -197,7 +197,8 @@ type fixture struct {
 	attachments []signature.Attachment
 	deps        Deps
 	detailErr   error
-	detailOK    int    // detailErr를 내기 전에 성공할 읽기 수
+	detailOK    int // detailErr를 내기 전에 성공할 읽기 수
+	detailWait  time.Duration
 	path        string // SQLite 파일
 	close       func() error
 }
@@ -244,6 +245,7 @@ func newFixtureWith(t *testing.T, files Files, edit ...func(*Deps)) *fixture {
 	f.signer, err = signature.New(signature.Config{
 		KeyID: "k1", Seed: bytes.Repeat([]byte{1}, 32), MaxTTL: time.Hour, Actions: f.files.Actions,
 		Action: f.files.OrderParams(func(approval.Record) (signature.ActionDetail, error) {
+			time.Sleep(f.detailWait)
 			if f.detailErr != nil {
 				if f.detailOK == 0 {
 					return signature.ActionDetail{}, f.detailErr

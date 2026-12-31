@@ -93,7 +93,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 404 | | `unknown_proposal` | 접수하지 않은 제안 |
 | 409 | | `proposal_changed` | 원본 내용이 접수 때와 다름 |
 | 503 | | `proposal_unavailable`, `role_unavailable`, `store_unavailable` | 판단하지 못함. 다시 누르면 됨. 커밋 응답만 잃은 경우의 다음 클릭은 `already_executed`이고 새 제안이 필요함 |
-| 503 | | `sign_check_unavailable` | 지금 커밋이나 서명 단계 규칙을 확인하지 못해 승인하지 않음. 다시 누르면 됨 |
+| 503 | | `sign_check_unavailable` | 지금 커밋이나 서명 단계 규칙을 확인하지 못했거나, 확인이 늦어 서명할 시간이 모자라 승인하지 않음. 다시 누르면 됨 |
 | 503 | | `evidence_unavailable` | 근거를 읽지 못해 승인하지 않음. 다시 누르면 됨 |
 
 - `confirm`과 `evidence_unavailable`은 `APPROVAL_SHOW_EVIDENCE=true`일 때만 나옴
@@ -215,7 +215,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 
 ## 서명 직전 확인 API
 
-규칙 파일에 `sign_check`를 적은 액션을 승인할 때 클릭마다 묻는다. 주소와 키는 제안 API와 같다. 온톨로지에 아직 없어 이 저장소가 요청하는 형식이다.
+규칙 파일에 `sign_check`를 적은 액션을 승인할 때 클릭마다 묻는다. 거절, 근거를 보이기만 하는 클릭, 이미 승인한 사람의 클릭에는 묻지 않는다. 주소와 키는 제안 API와 같다. 온톨로지에 아직 없어 이 저장소가 요청하는 형식이다.
 
 `GET /v1/proposals/prop-0001/sign-check`
 

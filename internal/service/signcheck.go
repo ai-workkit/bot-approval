@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ai-workkit/bot-approval/approval"
 	"github.com/ai-workkit/bot-approval/signature"
@@ -22,6 +23,17 @@ type SignCheck struct {
 type SignChecker interface {
 	CheckSign(ctx context.Context, proposalID string) (SignCheck, error)
 }
+
+// signReserve는 확인을 마쳤을 때 클릭의 기한까지 남아 있어야 하는 시간이다. 선점한 뒤에 제안과 인자를 다시 읽는
+// 호출이 둘이고 하나에 2초까지 걸린다. 나머지는 서명한 결과의 저장과 전달에 쓴다. 이보다 적게 남기고 선점하면
+// 서명하지 못한 제안이 끝나 버린다.
+const signReserve = 5 * time.Second
+
+// ruleRefusal은 sign 단계 규칙에 어긋났다는 오류다. id는 고정한 정의에 있는 규칙의 ID라 로그에 남겨도 된다.
+type ruleRefusal struct{ id string }
+
+func (r ruleRefusal) Error() string { return approval.ErrSignRule.Error() + ": " + r.id }
+func (r ruleRefusal) Unwrap() error { return approval.ErrSignRule }
 
 // signRecheck는 SignChecker의 답이 승인자가 본 카드의 정의를 빠짐없이 판정한 것인지 본다.
 type signRecheck struct {
@@ -52,7 +64,7 @@ func (r signRecheck) check(ctx context.Context, p approval.Proposal) (currentSHA
 		if !slices.Contains(rules, got.Refused) {
 			return "", errors.New("정의의 sign 단계에 없는 규칙으로 거부함")
 		}
-		return "", fmt.Errorf("%w: %s", approval.ErrSignRule, got.Refused)
+		return "", ruleRefusal{got.Refused}
 	}
 	for _, id := range rules {
 		if !slices.Contains(got.Checked, id) {
@@ -61,6 +73,9 @@ func (r signRecheck) check(ctx context.Context, p approval.Proposal) (currentSHA
 	}
 	if sub.BindSHA != bindNone && got.CurrentSHA == "" {
 		return "", errors.New("대상의 지금 커밋이 없음")
+	}
+	if end, ok := ctx.Deadline(); ok && time.Until(end) < signReserve {
+		return "", errors.New("확인이 늦어 서명할 시간이 모자람")
 	}
 	return got.CurrentSHA, nil
 }

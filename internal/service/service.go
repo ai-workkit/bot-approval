@@ -175,6 +175,7 @@ type outcomeBody struct {
 // entry는 요청 하나의 로그 필드다. 본문, reason, 인자, 비밀값은 담지 않는다.
 type entry struct {
 	proposalID, approver, outcome, code string
+	signRule                            string // 어긋난 sign 단계 규칙의 ID
 	approvals, required                 int
 	err                                 error // 판단하지 못한 오류
 }
@@ -219,6 +220,9 @@ func (s *server) route(want string, limit int64, h handlerFunc) http.Handler {
 			"path", r.URL.Path, "caller", caller, "proposal_id", e.proposalID, "approver", e.approver,
 			"outcome", e.outcome, "code", e.code, "approvals", e.approvals, "required", e.required,
 			"duration_ms", time.Since(start).Milliseconds(),
+		}
+		if e.signRule != "" {
+			attrs = append(attrs, "sign_rule", e.signRule)
 		}
 		if e.err != nil {
 			attrs = append(attrs, "err", e.err.Error())
@@ -471,6 +475,9 @@ func (s *server) refused(e *entry, res approval.Result, err error) (int, any) {
 		return fail(e, http.StatusServiceUnavailable, codeSignCheckFailed, err)
 	case approval.RefusalCode(err) != "other" || errors.Is(err, approval.ErrUnknownAction):
 		e.outcome, e.code = outcomeRefused, approval.RefusalCode(err)
+		if rule, ok := errors.AsType[ruleRefusal](err); ok {
+			e.signRule = rule.id
+		}
 		return http.StatusOK, outcomeBody{Outcome: e.outcome, Code: e.code, Approvals: res.Approvals, Required: res.Required}
 	}
 	return fail(e, http.StatusServiceUnavailable, codeStoreUnavailable, err)

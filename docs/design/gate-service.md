@@ -533,7 +533,12 @@ type Handler struct {
 |---|---|---|
 | 묻는 곳 | 온톨로지의 새 API | GitHub 읽기 토큰을 쥔 프로세스를 늘리지 않음. `sign` 규칙도 온톨로지 저장소를 읽어야 함 |
 | 시점 | 승인을 더하기 직전, 클릭마다 | 선점한 뒤에 확인하면 온톨로지가 잠깐 멈춘 것만으로 제안이 실패로 끝남. 앞선 승인자도 이미 바뀐 대상을 승인하지 않음 |
-| 게이트 안의 자리 | 기한, 카드, 자기 승인, 역할 다음 | 거부할 클릭이 온톨로지를 부르지 않음. 거부가 `refused` 사건으로 남음 |
+| 게이트 안의 자리 | 기한, 카드, 자기 승인, 역할, 중복 다음 | 거부할 클릭이 온톨로지를 부르지 않음. 거부가 `refused` 사건으로 남음. 확인 결과가 `duplicate_click`을 가리지 않음. 겹친 클릭은 `AddApproval`이 다시 거름 |
+| 근거를 보이는 클릭 | 확인하지 않음 | 승인하지 않는 클릭임. 1.5초 안에 호출이 둘 더 들어가 온톨로지가 느리면 근거를 보지 못하고 승인도 못 함. 규칙에 어긋난 제안도 근거는 보이고, 누르면 거부됨 |
+| 확인한 뒤 | 제안의 기한과 클릭의 남은 시간을 다시 봄 | 확인이 늦으면 선점한 뒤에 서명하지 못하고 제안이 끝남 |
+| 남겨 둘 시간 | 5초. 클릭의 기한 10초는 그대로 | 선점한 뒤의 읽기가 둘이고 하나에 2초까지임. 온톨로지의 호출 하나가 1초쯤을 계속 넘기면 켠 액션은 승인되지 않음 |
+| 요청 로그 | `sign_rule`에 어긋난 규칙의 ID | 고정한 정의에 있는 이름만 남김. 정의에 없는 ID는 온톨로지가 준 글자라 남기지 않음 |
+| 확인과 서명 사이에 바뀐 커밋 | 게이트는 잡지 않음 | 문서에 `bound_sha`가 들어 있어 실행하는 쪽이 실행 직전에 지금 커밋과 견줌. `bot-guard`는 `open_pr`을 `base_moved`, `promote_deploy`와 `rollback_deploy`를 `head_moved`로 거부함 |
 | 온톨로지의 판정을 믿는 범위 | 버전과 돌린 규칙의 목록을 고정한 정의와 견줌 | 정의가 다르거나 규칙을 모르는 판이 답해도 통과로 읽지 않음 |
 | 켜는 방법 | 규칙 파일의 `sign_check` | 켜지 않은 액션의 동작은 그대로임. 온톨로지에 API가 생긴 뒤 액션마다 켤 수 있음 |
 | 정책 승인 | 쓰지 않음 | `PolicyChecker`를 채우면 `post_review_comment`를 켤 수 있게 됨. 켤지는 #15에서 사람이 정함 |
@@ -602,7 +607,7 @@ type Handler struct {
 | 읽지 못할 때 | `evidence_unavailable`, 승인하지 않음 | 근거 없이 승인되는 길을 만들지 않음. 저장한 것이 없어 다시 누르면 됨 |
 | 거절 | 근거를 기다리지 않음 | 실행을 막는 결정이라 온톨로지가 멈춰도 할 수 있어야 함 |
 
-- 근거를 읽기 전에 `Gate.CheckCard`로 `ApproveCard`와 같은 검사(기한, 카드, 자기 승인, 역할, 중복)를 함. 거부될 클릭에는 전과 같은 이유로 답하고 근거를 내주지 않음. 승인으로 세지 않으며, 두 번째 클릭은 `ApproveCard`가 처음부터 다시 봄
+- 근거를 읽기 전에 `Gate.CheckCard`로 `ApproveCard`와 같은 검사(기한, 카드, 자기 승인, 역할, 중복)를 함. 서명 직전 확인(#13)만 하지 않음. 거부될 클릭에는 전과 같은 이유로 답하고 근거를 내주지 않음. 승인으로 세지 않으며, 두 번째 클릭은 `ApproveCard`가 처음부터 다시 봄
 - 두 번째 클릭은 근거의 해시를 먼저 견줌. 같으면 바로 승인으로 넘어가고 다르면 검사를 거쳐 다시 보임
 - 해시에는 상한에 걸려 보이지 않은 값도 들어감. `observed_at`은 다시 읽기만 해도 바뀌어 넣지 않음
 - 시간: 근거를 읽고 보이는 일 전체 1.5초. 온톨로지의 기한은 1초이고 관문은 2초까지 기다리고 ack까지 3초 안에 끝냄. 두 번째 클릭의 승인은 전처럼 10초까지 마치므로, 온톨로지가 느리면 관문이 먼저 끊고 승인은 반영될 수 있음
@@ -681,7 +686,7 @@ type Delivery interface {
 - `SIGTERM`, `SIGINT`: 새 연결을 막고 처리 중인 요청을 15초까지 기다린 뒤 span을 내보내고 저장소를 닫음
 - HTTP 제한: `ReadHeaderTimeout` 5초, `ReadTimeout` 10초, `WriteTimeout` 15초, `IdleTimeout` 60초
 - 로그는 표준 오류에 JSON 한 줄씩(`log/slog`). 포트를 열면 `addr` 필드에 실제 주소
-- 요청 로그 필드: `path`, `caller`, `proposal_id`, `approver`, `outcome`, `code`, `approvals`, `required`, `duration_ms`. 판단하지 못한 오류는 `err`에 문구
+- 요청 로그 필드: `path`, `caller`, `proposal_id`, `approver`, `outcome`, `code`, `approvals`, `required`, `duration_ms`. 서명 단계 규칙에 어긋났으면 `sign_rule`. 판단하지 못한 오류는 `err`에 문구
 - 본문, `reason`, 인자, 키, 시드, 접속 문자열은 로그에 넣지 않음
 - 판 번호는 `-ldflags "-X main.version=<값>"`. 비우면 `dev`
 
@@ -768,6 +773,10 @@ type Delivery interface {
 | 위험도별 승인 수 하한 | `risk` 비교 삭제 | `TestDefinitions_RejectsUnsupportedConditions` |
 | 정의보다 적은 승인 수 거부(#13) | `checkRules`에서 정의의 `approvals` 비교 삭제 | `TestRules_OnlyTightenDefinition`, `TestRules_HighRiskNeedsTwo` |
 | 정의의 기한 상한(#13) | 접수에서 `expires_in`으로 줄이지 않음 | `TestDefinitions_DecideApproval` |
+| 확인하지 못했거나 어긋난 제안을 승인하지 않음(#13) | `ApproveCard`에서 `recheck`를 부르지 않음 | `TestRecheck_EveryApprovalReadsCommitAgain`, `TestSignCheck_RefusesBeforeSigning`, `TestSignCheck_EvidenceDoesNotWait` |
+| 확인하는 동안 지난 기한(#13) | `recheck`에서 기한을 보지 않음 | `TestRecheck_ExpiresWhileChecking`, `TestSignCheck_ExpiresWhileChecking` |
+| 서명할 시간이 없으면 선점하지 않음(#13) | `signReserve`를 보지 않거나 4초 아래로 줄임 | `TestSignCheck_ClaimsOnlyWithTimeToSign` |
+| 겹친 클릭을 하나만 셈(#13) | `AddApproval`에서 중복을 보지 않음 | `TestRecheck_OverlappingClicksCountOnce` |
 | 소유 팀을 모르는 액션의 승인 거부(#13) | `role_scope`를 보지 않음 | `TestDefinitions_DecideApproval` |
 | 다른 액션의 정책 승인 거부(#15) | `ApprovePolicy`의 액션 비교, `Submission.check`나 `checkRules`의 0 검사 삭제 | `TestApprovePolicy_RefusesOtherActions`, `TestPolicy_OtherActionsCannotUseZeroApprovals` |
 | 정책 승인의 커밋 묶기, 기한, 1회 발급(#15) | `ApprovePolicy`에서 `blocked`를 부르지 않음 | `TestApprovePolicy_Refusals`, `TestApprovePolicy_SignsOnce` |
