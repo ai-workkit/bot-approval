@@ -53,6 +53,10 @@ type Proposal struct {
 	TraceParent string
 	// CardSHA256은 승인자에게 보여 준 카드의 해시(소문자 16진 64자)다. 게이트는 내용을 모르고 비교만 한다.
 	CardSHA256 string
+
+	// 실행 기록에만 남기는 출처. 승인 규칙, ContentSHA256, 카드, 승인 문서는 보지 않는다.
+	ProposedBy string    // 제안한 봇(bot:<id>)이나 사람. 봇이 사람을 대신하면 RequestedBy와 다르다
+	RecordedAt time.Time // 온톨로지가 제안을 기록한 때. 모르면 0
 }
 
 // Handler는 등록된 행동 하나다. Check는 실행 직전 인자 검사, Run은 실제 변경이다.

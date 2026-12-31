@@ -25,6 +25,10 @@ const (
 	attrApprovals = "bot.approvals"
 	attrRefusal   = "bot.refusal"
 	attrRole      = "bot.role_at_decision" // 승인하거나 거절한 사람이 클릭할 때 가졌던 역할
+
+	// proposed에만 남긴다. 하루 대사가 온톨로지와 같은 봇, 같은 날로 센다.
+	attrRequestedBy = "bot.requested_by"
+	attrRecordedAt  = "bot.proposal_recorded_at"
 )
 
 // Config는 기록기 설정이다.
@@ -105,6 +109,12 @@ func toRun(e approval.Event, version string) record.Run {
 	switch e.Kind {
 	case approval.EventProposed:
 		attrs[record.Trigger] = "bot"
+		if strings.HasPrefix(p.ProposedBy, "bot:") { // 사람 ID는 bot.on_behalf_of 하나에만 남긴다
+			attrs[attrRequestedBy] = p.ProposedBy
+		}
+		if !p.RecordedAt.IsZero() {
+			attrs[attrRecordedAt] = p.RecordedAt.UTC().Format(time.RFC3339)
+		}
 	case approval.EventApproval:
 		attrs[record.ApprovedBy] = e.Actor
 	case approval.EventExecuted, approval.EventSigned:

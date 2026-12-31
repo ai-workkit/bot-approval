@@ -119,6 +119,7 @@ type response struct {
 	OnBehalfOf        *string                  `json:"on_behalf_of"`
 	ExpiresAt         *int64                   `json:"expires_at"`
 	TraceParent       *string                  `json:"traceparent"`
+	RecordedAt        *int64                   `json:"recorded_at"` // 기록에만 쓴다. 이 필드를 모르는 온톨로지도 접수한다
 }
 
 // invalid는 응답 형식 오류다. 디코더 오류에는 값이 섞일 수 있어 넣지 않는다.
@@ -216,10 +217,15 @@ func (c *Client) fetch(ctx context.Context, id string) (approval.Proposal, signa
 		}
 		detail.Attachments = append(detail.Attachments, *a)
 	}
-	return approval.Proposal{
+	p := approval.Proposal{
 		ID: id, Action: *r.ActionType, Target: *r.Target, Reason: *r.Reason, RequestedBy: requester,
 		BoundSHA: *r.BoundSHA, TraceParent: *r.TraceParent, ExpiresAt: time.Unix(*r.ExpiresAt, 0).UTC(),
-	}, detail, nil
+		ProposedBy: *r.RequestedBy,
+	}
+	if r.RecordedAt != nil {
+		p.RecordedAt = time.Unix(*r.RecordedAt, 0).UTC()
+	}
+	return p, detail, nil
 }
 
 // requester는 자기 승인 금지가 비교할 요청자 하나를 고른다. 사람 둘이 섞이면 둘 중 하나를 놓치므로 거부한다.

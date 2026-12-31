@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -548,6 +549,63 @@ func TestProposals_RepeatWithChangedCard(t *testing.T) {
 			code, body := f.propose("prop-0001")
 			want(t, code, body, tc.code, errBody(tc.want))
 		})
+	}
+}
+
+// 접수한 뒤 온톨로지나 이 서비스가 바뀌어 출처가 생기거나 없어져도 같은 제안이다.
+func TestProposals_OriginDoesNotChangeProposal(t *testing.T) {
+	known := func(p *approval.Proposal) {
+		p.ProposedBy, p.RecordedAt = "bot:ops-board", t0.Add(-time.Minute)
+	}
+	stored := map[string]approval.State{}
+	payloads := map[string]signature.Payload{}
+	for name, edits := range map[string][2]func(*approval.Proposal){
+		"출처를 모르다가 앎":  {nil, known},
+		"출처를 알다가 모름":  {known, nil},
+		"바뀌지 않음(비교용)": {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.put("prop-0001", edits[0])
+			code, first := f.propose("prop-0001")
+			if code != http.StatusCreated {
+				t.Fatalf("접수 %d %s", code, first)
+			}
+			stored[name] = f.state("prop-0001")
+
+			f.put("prop-0001", edits[1])
+			code, body := f.propose("prop-0001")
+			want(t, code, body, 200, first)
+			value := f.repeatCard("prop-0001")
+			code, body = f.approve(carol, value)
+			want(t, code, body, 200, outcome("refused", "self_approval", 0, 2))
+			code, body = f.approve(alice, value)
+			want(t, code, body, 200, outcome("recorded", "", 1, 2))
+			code, body = f.approve(bob, value)
+			want(t, code, body, 200, outcome("signed", "", 2, 2))
+
+			v, err := signature.NewVerifier(signature.VerifierConfig{
+				Keys: map[string]string{"k1": f.signer.PublicKey()}, MinApprovers: 2, MaxTTL: time.Hour, Actions: f.files.Actions,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := v.Verify(f.delivery.docs[0], f.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got.Payload.Nonce = "" // 문서마다 다르다
+			payloads[name] = got.Payload
+		})
+	}
+	const same = "바뀌지 않음(비교용)"
+	for name := range stored {
+		if !reflect.DeepEqual(stored[name], stored[same]) {
+			t.Errorf("%s: 저장한 상태 %+v, 기대 %+v", name, stored[name], stored[same])
+		}
+		if !reflect.DeepEqual(payloads[name], payloads[same]) {
+			t.Errorf("%s: 승인 문서 %+v, 기대 %+v", name, payloads[name], payloads[same])
+		}
 	}
 }
 
