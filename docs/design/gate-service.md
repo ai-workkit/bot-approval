@@ -22,7 +22,7 @@
 | Slack Socket Mode 수신과 승인 버튼 전달 | `bot-runtime#33` |
 | 액션 정의 파일에서 승인 조건 읽기, `bound_sha` 다시 읽기, 서명 직전 검증 규칙 | #13 |
 | 클릭 시점 역할을 온톨로지 권한 API로 확인, `role_at_decision` 기록 | #14 |
-| 정책 승인 | #15 |
+| 정책 승인 직전의 규칙 실행과 커밋 읽기 | #13, #15 |
 | 카드와 처리 결과를 Slack에 올리는 일 | `bot-runtime#28`의 게시기 |
 | 승인 문서를 받아 실행하는 `bot-guard exec` | `bot-guard`(명령을 만드는 이슈 없음) |
 | 서비스 역할 `GRANT` | `bot-deploy#24` |
@@ -507,6 +507,25 @@ type Handler struct {
   - 돌려받은 역할은 `approval_approvers.role_at_decision`과 `approval`·`rejected` 사건의 `Role`에 남김
 - `approval.RefusalCode(err error) string`(신규, `approval/event.go`): `botrecord`의 코드 표를 옮기고 `role_unavailable`, `expired`를 더함. `botrecord`는 이 함수를 부르고 지금 남기는 값은 그대로
 
+### 정책 승인 (#15)
+
+`approval/policy.go`의 `Gate.ApprovePolicy`. 접수(`internal/service/policy.go`)가 부름.
+
+- 순서: 접수 저장 → `PolicyChecker`(sign 단계 규칙, 지금 커밋) → 게이트 검사 → 선점 → `IssuePolicy` → 전달
+- 게이트 검사는 사람 승인과 같은 함수(`Gate.blocked`). 더해서 액션이 `PolicyAction`이고 `Handler.Policy`이며 필요한 승인이 1, 다른 승인자가 없고 `BoundSHA`가 있어야 함
+- 선점은 `AddApproval`로 함. 정책 승인자가 `approval_approvers`에 남고 겹친 접수는 한쪽만 서명함
+- `Handler.Policy`인 행동은 사람의 승인과 거절을 `ErrNotAllowed`로 거부함
+- 허용 액션은 네 곳이 따로 막음: 정의 읽기(`Submission.check`), 규칙 파일(`checkRules`), 게이트(`PolicyAction`), 서명자(`signature/policy.go`)
+- 응답은 접수의 상태와 모양을 그대로 씀. 새 코드 없음
+
+| 경우 | 응답 | 다시 접수 |
+|---|---|---|
+| 규칙에 어긋남, 지금 커밋이 다름 | 422 `invalid_proposal` | 됨. 다시 확인함 |
+| 확인하지 못함 | 503 `proposal_unavailable` | 됨 |
+| 서명이나 전달 실패, 이미 발급함 | 409 `proposal_conflict` | 안 됨. 새 제안이 필요함 |
+
+- `PolicyChecker` 구현은 아직 없음. 없이 이 액션을 켜면 `service.New`가 거부해 종료 코드 2
+
 ### 승인 문서 전달
 
 ```go
@@ -650,6 +669,10 @@ type Delivery interface {
 | 정의보다 적은 승인 수 거부(#13) | `checkRules`에서 정의의 `approvals` 비교 삭제 | `TestRules_OnlyTightenDefinition`, `TestRules_HighRiskNeedsTwo` |
 | 정의의 기한 상한(#13) | 접수에서 `expires_in`으로 줄이지 않음 | `TestDefinitions_DecideApproval` |
 | 소유 팀을 모르는 액션의 승인 거부(#13) | `role_scope`를 보지 않음 | `TestDefinitions_DecideApproval` |
+| 다른 액션의 정책 승인 거부(#15) | `ApprovePolicy`의 액션 비교, `Submission.check`나 `checkRules`의 0 검사 삭제 | `TestApprovePolicy_RefusesOtherActions`, `TestPolicy_OtherActionsCannotUseZeroApprovals` |
+| 정책 승인의 커밋 묶기, 기한, 1회 발급(#15) | `ApprovePolicy`에서 `blocked`를 부르지 않음 | `TestApprovePolicy_Refusals`, `TestApprovePolicy_SignsOnce` |
+| 확인 없는 정책 승인 거부(#15) | `CheckPolicy`의 오류를 무시함 | `TestPolicy_RefusesWithoutCheck`, `TestNew_PolicyNeedsChecker` |
+| 정책 승인 액션의 사람 클릭 거부(#15) | `authorize`에서 `Policy`를 보지 않음 | `TestApprovePolicy_HumanCannotDecide` |
 | 권한이 넓은 비밀값 파일 거부 | 권한 검사 삭제 | `TestConfig_RejectsReadableSecretFile` |
 | 비밀값을 로그와 오류에 남기지 않음 | 오류에 읽은 값을 넣음 | `TestConfig_ErrorsHideSecrets`, `TestBinary_LogsHideSecretsAndContent` |
 | 설정 오타 거부 | 모르는 키 검사 삭제 | `TestConfig_RejectsUnknownKey` |

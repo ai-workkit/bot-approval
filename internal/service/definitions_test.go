@@ -200,7 +200,9 @@ func TestRules_OnlyTightenDefinition(t *testing.T) {
 		{"한 버전에만 있는 sign 규칙", rule("unmute_alert", 1, false), "mute_of_alert"},
 		{"sign 규칙을 건너뛴다고 적음", rule("block_ip", 2, true), ""},
 		{"건너뛸 규칙이 없음", rule("close_issue", 1, true), "skip_sign_rules"},
-		{"사람 승인이 없는 액션", rule("post_review_comment", 1, true), "사람 승인이 없는"},
+		{"사람 승인이 없는 액션에 승인 수를 적음", rule("post_review_comment", 1, false), "사람 승인이 없는"},
+		{"사람 승인이 없는 액션의 규칙 건너뛰기", rule("post_review_comment", 0, true), "skip_sign_rules"},
+		{"사람 승인이 없는 액션", rule("post_review_comment", 0, false), ""},
 		{"켠 액션 없음", `{}`, "켤 액션"},
 	} {
 		_, err := load(t, string(defs.ActionsJSON), tc.rules, usersJSON)

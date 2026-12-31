@@ -137,7 +137,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 		AppID: cfg.SlackAppID, CallerKeys: secrets.CallerKeys, Delivery: delivery, Log: log,
 	})
 	if err != nil {
-		return err
+		return configError{err}
 	}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {

@@ -18,8 +18,11 @@ var ErrRoleUnavailable = errors.New("승인 역할을 확인하지 못함")
 // ErrOwnerUnknown은 대상의 소유 팀이 정해지지 않아 아무도 승인할 수 없다는 거부다.
 var ErrOwnerUnknown = fmt.Errorf("%w: 대상의 소유 팀을 찾지 못함", ErrNotAllowed)
 
-// authorize는 승인과 거절이 함께 쓰는 권한 판단이다. Roles도 Approvers도 없으면 거부한다.
+// authorize는 사람의 승인과 거절이 함께 쓰는 권한 판단이다. 정책 승인 행동이거나 Roles도 Approvers도 없으면 거부한다.
 func (h Handler) authorize(ctx context.Context, p Proposal, approver string) (role string, err error) {
+	if h.Policy {
+		return "", ErrNotAllowed
+	}
 	if h.Roles == nil {
 		if h.Approvers == nil || !h.Approvers(approver) {
 			return "", ErrNotAllowed

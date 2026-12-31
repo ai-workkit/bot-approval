@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/ai-workkit/bot-approval/approval"
 	"github.com/ai-workkit/bot-approval/signature"
 )
 
 const (
 	actionAPIVersion = "action_type.v1"
 	riskHigh         = "high"
+	riskLow          = "low"
 	highRiskMinimum  = 2
 	maxApprovals     = 16 // 승인 문서의 승인자 상한
 	maxExpiresIn     = 86400
@@ -20,9 +22,6 @@ const (
 	scopeGlobal      = "global"
 	scopeTargetOwner = "target_owner"
 	bindNone         = "none"
-
-	// policyAction은 정의가 사람 승인 0명을 적을 수 있는 유일한 액션이다. 설정으로 늘리지 않는다.
-	policyAction = "post_review_comment"
 )
 
 // Submission은 정의에 적힌 승인 조건이다.
@@ -36,17 +35,22 @@ type Submission struct {
 	ExpiresIn     int64    `json:"expires_in"` // 초
 }
 
+// policy는 사람 대신 정책이 승인하는 액션인지다.
+func (s Submission) policy() bool { return s.Approvals == 0 }
+
 // check는 게이트가 지킬 수 없는 조건을 거부한다. 게이트는 같은 사람의 두 번째 승인과 자기 승인을 늘 막으므로
 // distinct와 self_approval이 다른 값인 정의는 뜻대로 돌지 않는다.
 func (s Submission) check(action, risk string) error {
 	switch {
 	case s.Approvals < 0 || s.Approvals > maxApprovals:
 		return fmt.Errorf("approvals는 0~%d", maxApprovals)
-	case s.Approvals == 0 && action != policyAction:
-		return errors.New("approvals 0은 " + policyAction + "만 쓸 수 있음")
+	case s.policy() && action != approval.PolicyAction:
+		return errors.New("approvals 0은 " + approval.PolicyAction + "만 쓸 수 있음")
+	case s.policy() && (risk != riskLow || s.BindSHA == bindNone):
+		return errors.New("approvals 0은 risk low이고 bind_sha가 있어야 함")
 	case risk == riskHigh && s.Approvals < highRiskMinimum:
 		return fmt.Errorf("risk high라 approvals가 %d 이상이어야 함", highRiskMinimum)
-	case (s.Approvals == 0) != (len(s.ApproverRoles) == 0) || slices.Contains(s.ApproverRoles, ""):
+	case s.policy() != (len(s.ApproverRoles) == 0) || slices.Contains(s.ApproverRoles, ""):
 		return errors.New("approver_roles가 approvals와 맞지 않음")
 	case s.RoleScope != scopeGlobal && s.RoleScope != scopeTargetOwner:
 		return errors.New("모르는 role_scope")

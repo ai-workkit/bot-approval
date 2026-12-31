@@ -30,6 +30,7 @@
 
 ## 아직 없는 것
 
+- 정책 승인 직전에 규칙과 지금 커밋을 확인하는 `PolicyChecker` 구현(#13, #15). 없어서 `post_review_comment`를 켤 수 없음
 - Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
 - 온톨로지의 제안 API, 이슈 조회 API와 접수 호출. `approval-gate`의 읽기 쪽만 있고 형식은 [docs/gate-api.md](docs/gate-api.md)의 제안
 - 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
@@ -153,13 +154,23 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 규칙 파일에 적은 액션만 켜진다. 나머지 정의의 제안은 `unknown_action`
 - 시작하지 않는 경우: 정의에 없는 액션, `min_approvals`가 정의의 `approvals`보다 적거나 16을 넘음, `risk: high`인데 정의의 승인 수가 2 미만, `post_review_comment` 밖의 정의가 `approvals: 0`
 - `sign` 단계 규칙이 있는 액션은 `"skip_sign_rules":true`를 적어야 켜진다. 규칙을 돌리는 코드가 없다는 것을 알고 켰다는 표시다. 규칙이 없는 액션에 적으면 시작하지 않는다
-- 사람 승인이 없는 `post_review_comment`는 켤 수 없다(#15)
+- 사람 승인이 없는 `post_review_comment`는 `"min_approvals":0`만 받는다. 적어도 지금 실행 파일은 시작하지 않는다(아래 「정책 승인」)
 
 정의를 바꿀 때:
 
 - `defs/ontology-commits.txt`에 `ontology` main의 커밋을 한 줄에 하나 적고 `sh scripts/pins.sh`로 `defs/actions.json`을 만든다. 손으로 고치지 않는다. `yq`(mikefarah 4), `jq` 1.7 이상, 네트워크가 필요하다
 - 커밋 목록은 `bot-guard`의 `defs/ontology-commits.txt`와 같게 둔다. 다르면 실행기가 `unknown_action_type`으로 거부하는 문서를 낼 수 있다
 - `TestDefinitions_Pinned`의 표를 함께 고친다. CI는 `sh scripts/pins.sh --check`로 사본을 다시 만들어 견준다
+
+### 정책 승인
+
+`post_review_comment`는 사람 클릭 없이 정책이 승인한다. 승인자는 `policy:post_review_comment@<버전>` 하나다. 이 액션 밖에서는 정의나 규칙 파일이 승인 수 0을 적어도 시작하지 않고, 게이트(`Gate.ApprovePolicy`)와 서명자(`Signer.IssuePolicy`)도 각각 거부한다. 허용 액션은 상수이고 설정으로 늘리지 못한다.
+
+- 접수할 때 `service.PolicyChecker`가 정의의 `sign` 단계 규칙을 모두 돌리고 지금 커밋을 읽는다. 규칙에 어긋나거나 확인하지 못하면 승인하지 않는다. `skip_sign_rules`는 쓸 수 없다
+- 기한, 커밋, 카드, 거절, 1회 실행은 사람 승인과 같은 검사를 거친다. `bound_sha`가 없는 제안은 받지 않는다
+- 사람은 이 제안을 승인하지도 거절하지도 못한다(`not_allowed`)
+- 승인자는 다른 승인과 같은 표에 남고, 접수 응답의 `message`에는 버튼이 없다
+- `approval-gate`에는 `PolicyChecker` 구현이 없다. 규칙은 온톨로지 저장소를, 커밋은 PR의 head를 읽어야 하는데 둘 다 물을 API가 없다. 그래서 이 액션을 켜면 설정 오류로 시작하지 않는다
 
 ### 클릭 시점의 역할
 
@@ -260,6 +271,7 @@ gate.Register("block_ip", h)
 | `rejected` | `Reject` 성공 | `rejected` | `bot.role_at_decision` |
 | `refused` | 게이트 검사 거부 | 만료면 `expired`, 그 밖 `pending` | `bot.category=refused`, `bot.refusal=<코드>` |
 
+- 정책 승인의 사건은 `bot.trigger=bot`이고 `bot.approved_by`가 `policy:`로 시작한다
 - `bot.role_at_decision`은 `Handler.Roles`가 확인한 역할이다. `Approvers`만 쓰는 핸들러의 사건에는 없다
 - 없는 제안에 대한 클릭은 붙일 trace가 없어 기록하지 않는다
 - 거부는 `bot.execution_status=success`다. 게이트가 정해진 대로 거부한 정상 처리이고 거부 수는 `bot.refusal`로 센다

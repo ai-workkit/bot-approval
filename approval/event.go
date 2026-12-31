@@ -23,7 +23,7 @@ const (
 type Event struct {
 	Kind      EventKind
 	Proposal  Proposal
-	Actor     string // 누른 사람. proposed면 RequestedBy
+	Actor     string // 누른 사람. proposed면 RequestedBy, 정책 승인이면 PolicyPrefix로 시작
 	Role      string // approval·rejected에서 클릭할 때 확인한 역할. 역할을 보지 않았으면 빈 값
 	Approvals int
 	Start     time.Time

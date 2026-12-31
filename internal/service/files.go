@@ -16,7 +16,7 @@ const personPrefix = "person:"
 
 // Rule은 켤 액션 하나의 설정이다. 정의의 승인 조건을 조일 수만 있다.
 type Rule struct {
-	MinApprovals int `json:"min_approvals"` // 정의의 approvals 이상
+	MinApprovals int `json:"min_approvals"` // 정의의 approvals 이상. 정책 승인 액션은 0만
 	// SkipSignRules는 정의의 sign 단계 규칙을 돌리지 않고 승인받는다는 표시다. 규칙이 있는 액션은 이 표시 없이 켜지지 않는다.
 	SkipSignRules bool `json:"skip_sign_rules"`
 }
@@ -108,20 +108,24 @@ func checkRules(rules map[string]Rule, defs []definition) error {
 			approvals int
 			signRules []string
 			known     bool
+			policy    bool
 		)
 		for _, d := range defs { // 고정한 버전이 여럿이면 가장 엄한 조건
 			if d.card.Action != action {
 				continue
 			}
-			if d.submission.Approvals == 0 {
-				return fmt.Errorf("%q는 사람 승인이 없는 액션이라 켤 수 없음", action)
+			if known && d.submission.policy() != policy {
+				return fmt.Errorf("%q는 사람 승인이 있는 버전과 없는 버전이 섞여 켤 수 없음", action)
 			}
-			known, approvals = true, max(approvals, d.submission.Approvals)
+			known, policy, approvals = true, d.submission.policy(), max(approvals, d.submission.Approvals)
 			signRules = append(signRules, d.signRules...)
 		}
 		switch {
 		case !known:
 			return fmt.Errorf("정의에 없는 %q의 규칙", action)
+		case policy && (r.MinApprovals != 0 || r.SkipSignRules):
+			return fmt.Errorf("%q는 사람 승인이 없는 액션이라 min_approvals는 0이고 skip_sign_rules를 쓸 수 없음", action)
+		case policy: // 규칙은 PolicyChecker가 돌린다
 		case r.MinApprovals < approvals || r.MinApprovals > maxApprovals:
 			return fmt.Errorf("%q의 min_approvals는 정의의 approvals부터라 %d~%d", action, approvals, maxApprovals)
 		case len(signRules) > 0 && !r.SkipSignRules:
