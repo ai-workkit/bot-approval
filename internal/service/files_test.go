@@ -13,9 +13,13 @@ import (
 )
 
 const (
-	actionsJSON = `[{"action":"create_issue","version":"0123456789abcdef","description":"이슈를 만든다","risk":"medium",` +
-		`"revert_kind":"action","revert_action":"close_issue","params":[{"name":"tracker","type":"enum"},{"name":"container","type":"string"},{"name":"title","type":"string"},{"name":"labels","type":"string_list"}]},` +
-		`{"action":"block_ip","version":"0123456789abcdef","description":"차단","risk":"high","revert_kind":"expiry","revert_action":"","params":[]}]`
+	actionsJSON = `[{"api_version":"action_type.v1","id":"create_issue","version":"0123456789abcdef","description":"이슈를 만든다","risk":"medium",` +
+		`"parameters":[{"name":"tracker","type":"enum"},{"name":"container","type":"string","required":true},{"name":"title","type":"string"},{"name":"labels","type":"string_list"}],` +
+		`"submission":{"approvals":1,"approver_roles":["member"],"role_scope":"target_owner","distinct":true,"self_approval":"forbid","bind_sha":"none","expires_in":86400},` +
+		`"revert":{"kind":"action","action":"close_issue"}},` + blockIPJSON + `]`
+	blockIPJSON = `{"api_version":"action_type.v1","id":"block_ip","version":"0123456789abcdef","description":"차단","risk":"high","parameters":[],` +
+		`"submission":{"approvals":2,"approver_roles":["security-approver"],"role_scope":"global","distinct":true,"self_approval":"forbid","bind_sha":"none","expires_in":1800},` +
+		`"revert":{"kind":"expiry"}}`
 	rulesJSON = `{"create_issue":{"min_approvals":2,"approvers":["person:alice","person:bob","person:carol"]},` +
 		`"block_ip":{"min_approvals":2,"approvers":["person:alice","person:bob"]}}`
 	usersJSON  = `{"T0001/U0001":"person:alice","T0001/U0002":"person:bob","T0001/U0003":"person:carol","T0001/U0004":"person:dave"}`
@@ -34,7 +38,7 @@ func writeFile(t *testing.T, name, body string, mode os.FileMode) string {
 
 func load(t *testing.T, actions, rules, users string) (Files, error) {
 	t.Helper()
-	return LoadFiles(writeFile(t, "a.json", actions, 0o600), writeFile(t, "r.json", rules, 0o600),
+	return LoadFiles([]byte(actions), writeFile(t, "r.json", rules, 0o600),
 		writeFile(t, "u.json", users, 0o600), writeFile(t, "o.json", ownersJSON, 0o600))
 }
 
@@ -67,13 +71,11 @@ func TestRules_HighRiskNeedsTwo(t *testing.T) {
 }
 
 func TestLoadFiles_Rejects(t *testing.T) {
-	blockRule := `,"block_ip":{"min_approvals":2,"approvers":["person:alice","person:bob"]}`
 	cases := map[string][3]string{
 		"액션 빔":       {`[]`, `{}`, usersJSON},
 		"액션 모르는 필드":  {swap(t, actionsJSON, `"risk"`, `"extra":1,"risk"`), rulesJSON, usersJSON},
 		"액션 중복 키":    {swap(t, actionsJSON, `"risk":"medium"`, `"risk":"medium","risk":"low"`), rulesJSON, usersJSON},
 		"액션 정의 오류":   {swap(t, actionsJSON, `"medium"`, `"huge"`), rulesJSON, usersJSON},
-		"규칙 빠진 액션":   {actionsJSON, swap(t, rulesJSON, blockRule, ""), usersJSON},
 		"없는 액션의 규칙":  {actionsJSON, swap(t, rulesJSON, `{"create_issue"`, `{"other":{"min_approvals":1,"approvers":["person:a"]},"create_issue"`), usersJSON},
 		"승인 수 0":     {actionsJSON, swap(t, rulesJSON, `"min_approvals":2`, `"min_approvals":0`), usersJSON},
 		"승인 수 17":    {actionsJSON, swap(t, rulesJSON, `"min_approvals":2`, `"min_approvals":17`), usersJSON},
@@ -97,7 +99,7 @@ func TestLoadFiles_RejectsPersonOutsideApproverRule(t *testing.T) {
 		t.Helper()
 		bodies := map[string]string{"rules.json": rulesJSON, "users.json": usersJSON, "owners.json": ownersJSON}
 		bodies[file] = swap(t, bodies[file], `"person:bob"`, id)
-		_, err := LoadFiles(writeFile(t, "actions.json", actionsJSON, 0o600), writeFile(t, "rules.json", bodies["rules.json"], 0o600),
+		_, err := LoadFiles([]byte(actionsJSON), writeFile(t, "rules.json", bodies["rules.json"], 0o600),
 			writeFile(t, "users.json", bodies["users.json"], 0o600), writeFile(t, "owners.json", bodies["owners.json"], 0o600))
 		return err
 	}

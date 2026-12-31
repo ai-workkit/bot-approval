@@ -34,8 +34,10 @@
 - 온톨로지의 제안 API, 이슈 조회 API와 접수 호출. `approval-gate`의 읽기 쪽만 있고 형식은 [docs/gate-api.md](docs/gate-api.md)의 제안
 - 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
 - 컨테이너 이미지와 OCI 차트
-- 액션 정의를 온톨로지에서 읽기, 서명 직전 검증 규칙, 클릭 시점의 온톨로지 권한 확인. 지금은 규칙 파일의 고정 명단이 승인자를 정하고 역할 회수는 재시작해야 반영됨
-- 이슈 밖의 `role_scope: target_owner` 액션(`open_pr`, `mute_alert`, 배포 등)의 소유 팀 확인(#13). 규칙 파일의 명단만 본다
+- 클릭 시점의 온톨로지 권한 확인(#14). 지금은 규칙 파일의 고정 명단이 승인자를 정하고 역할 회수는 재시작해야 반영됨
+- 서명 직전 검증 규칙(정의의 `stages`에 있는 `sign`) 실행, 파라미터의 필수 여부와 범위 확인(#13). 규칙이 있는 액션은 규칙 파일에 `skip_sign_rules`를 적어야 켜짐
+- `bind_sha`가 있는 액션(`open_pr`, `post_review_comment`, `promote_deploy`, `rollback_deploy`)의 승인(#13). 클릭 시점의 커밋을 읽을 곳이 없어 접수하지 않음
+- 이슈 밖의 `role_scope: target_owner` 액션(`mute_alert`, `unmute_alert`, `dismiss_review_comment` 등)의 승인(#13). 소유 팀을 찾을 곳이 없어 클릭을 `owner_unknown`으로 거부함
 - 실제 차단 장치 연동, 만료 지난 항목 청소와 해제, 배포 승인·이슈 생성 실행: `bot-guard` 실행기 담당
 
 ## 저장소
@@ -110,10 +112,9 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | `APPROVAL_KEY_ID` | 예 | 서명 키 이름 |
 | `APPROVAL_SEED_FILE`, `_ENV` | 하나 | 비밀값. 서명 시드 |
 | `APPROVAL_MAX_TTL_SECS` | 예 | 1~86400. `guard.toml`의 `max_ttl_secs` 이하 |
-| `APPROVAL_ACTIONS_FILE` | 예 | 액션 정의 |
-| `APPROVAL_RULES_FILE` | 예 | 승인 규칙 |
+| `APPROVAL_RULES_FILE` | 예 | 켤 액션과 승인 규칙 |
 | `APPROVAL_USERS_FILE` | 예 | Slack 사용자와 사람 ID |
-| `APPROVAL_OWNERS_FILE` | 액션에 `create_issue`나 `close_issue`가 있을 때 | 이슈 대상의 소유 팀 |
+| `APPROVAL_OWNERS_FILE` | `role_scope: target_owner`인 액션을 켤 때 | 이슈 대상의 소유 팀 |
 | `APPROVAL_SLACK_APP_ID` | 예 | 승인 앱의 `api_app_id` |
 | `APPROVAL_CALLER_KEYS_FILE`, `_ENV` | 하나 | 비밀값. `{"ontology":["<16진 64자>"],"runtime":["<16진 64자>"]}` |
 | `APPROVAL_PROPOSAL_API_URL` | 예 | 온톨로지 API 주소. 제안과 `close_issue`의 이슈를 여기서 읽음. `https://...`(루프백만 `http`) |
@@ -131,12 +132,37 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 
 | 파일 | 예 | 검사 |
 |---|---|---|
-| 액션 | `[{"action":"create_issue","version":"0123456789abcdef","description":"이슈를 만든다","risk":"medium","revert_kind":"action","revert_action":"close_issue","params":[{"name":"title","type":"string"}]}]` | `signature.NewActionDefs`. `bot-guard`가 고정한 정의와 값이 같아야 함 |
-| 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"]}}` | 액션 이름 집합이 액션 파일과 같음. `min_approvals` 1~16, `risk: high`면 2 이상 |
+| 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"],"skip_sign_rules":true}}` | 아래 「액션 정의」 |
 | 사용자 | `{"T0001/U0001":"person:alice"}` | 값은 `person:<id>` |
 | 소유 팀 | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 저장소는 `<소유자>/<저장소>`, Jira는 프로젝트 키, 팀은 `team:<slug>`. 소유 팀마다 `team_members`에 한 명 이상 |
 
 규칙, 사용자, 소유 팀 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 한다. 승인 문서의 승인자 규칙([docs/approval-v2.md](docs/approval-v2.md))과 같고, 어긋나면 시작하지 않는다.
+
+### 액션 정의
+
+승인 조건의 원본은 `ai-workkit/ontology`의 `actions/`다. `defs/actions.json`은 고정한 커밋에서 만든 사본이고 실행 파일에 들어간다. 설정으로 바꾸지 못한다.
+
+| 정의의 `submission` | 게이트가 하는 일 |
+|---|---|
+| `approvals` | 필요한 승인 수의 하한. 규칙 파일의 `min_approvals`로 올릴 수만 있음 |
+| `approver_roles` | 읽고 검사만 함. 역할 확인은 #14 |
+| `role_scope` | `target_owner`면 승인자가 대상의 소유 팀 구성원이어야 함 |
+| `self_approval`, `distinct` | `forbid`, `true`만 받음. 게이트는 자기 승인과 같은 사람의 두 번째 승인을 늘 거부함 |
+| `bind_sha` | `none`이 아니면 접수하지 않음. 클릭 시점의 커밋을 읽는 코드가 없음 |
+| `expires_in` | 접수한 때부터의 기한 상한. 제안의 기한이 더 길면 줄임 |
+
+- 규칙 파일에 적은 액션만 켜진다. 나머지 정의의 제안은 `unknown_action`
+- 시작하지 않는 경우: 정의에 없는 액션, `min_approvals`가 정의의 `approvals`보다 적거나 16을 넘음, `risk: high`인데 정의의 승인 수가 2 미만, `post_review_comment` 밖의 정의가 `approvals: 0`
+- `sign` 단계 규칙이 있는 액션은 `"skip_sign_rules":true`를 적어야 켜진다. 규칙을 돌리는 코드가 없다는 것을 알고 켰다는 표시다. 규칙이 없는 액션에 적으면 시작하지 않는다
+- 사람 승인이 없는 `post_review_comment`는 켤 수 없다(#15)
+
+정의를 바꿀 때:
+
+- `defs/ontology-commits.txt`에 `ontology` main의 커밋을 한 줄에 하나 적고 `sh scripts/pins.sh`로 `defs/actions.json`을 만든다. 손으로 고치지 않는다. `yq`(mikefarah 4), `jq` 1.7 이상, 네트워크가 필요하다
+- 커밋 목록은 `bot-guard`의 `defs/ontology-commits.txt`와 같게 둔다. 다르면 실행기가 `unknown_action_type`으로 거부하는 문서를 낼 수 있다
+- `TestDefinitions_Pinned`의 표를 함께 고친다. CI는 `sh scripts/pins.sh --check`로 사본을 다시 만들어 견준다
+
+### 이슈 대상의 소유 팀
 
 이슈 액션(`create_issue`, `close_issue`)은 규칙 파일의 `approvers`이면서 대상의 소유 팀 구성원인 사람만 승인하거나 거절한다.
 
@@ -306,6 +332,7 @@ go vet -tags integration ./...
 golangci-lint run --build-tags=integration
 go test -race -tags integration ./...
 tests/migrations.sh
+sh scripts/pins.sh --check
 curl -fsSL -o /tmp/block_ip.yaml https://raw.githubusercontent.com/ai-workkit/ontology/main/actions/block_ip.yaml
 BLOCK_IP_DEFINITION=/tmp/block_ip.yaml go test -count=1 ./ipblock
 ```

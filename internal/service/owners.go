@@ -11,7 +11,7 @@ import (
 	"github.com/ai-workkit/bot-approval/signature"
 )
 
-// 온톨로지 정의에서 role_scope가 target_owner인 이슈 액션이다. 대상의 소유 팀 구성원만 승인할 수 있다.
+// 대상의 소유 팀을 찾을 수 있는 액션이다. role_scope가 target_owner인 다른 액션은 승인할 수 없다.
 const (
 	actionCreateIssue = "create_issue"
 	actionCloseIssue  = "close_issue"
@@ -19,8 +19,6 @@ const (
 	trackerGitHub = "github"
 	trackerJira   = "jira"
 )
-
-var issueActions = []string{actionCreateIssue, actionCloseIssue}
 
 var (
 	repoNameRE    = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
@@ -79,22 +77,31 @@ type IssueSource interface {
 	Issue(ctx context.Context, id string) (Issue, error)
 }
 
-// ownerRoles는 next가 허용한 승인자가 이슈 대상의 소유 팀 구성원인지도 본다. 다른 액션은 next만 따른다.
+// ownerRoles는 정의의 role_scope가 target_owner이면 next가 허용한 승인자가 대상의 소유 팀 구성원인지도 본다.
 type ownerRoles struct {
-	next   approval.RoleChecker
-	owners Owners
-	issues IssueSource // nil이면 close_issue의 소유 팀을 찾지 못한다
-	card   func(approval.Proposal) (signature.Card, error)
+	next       approval.RoleChecker
+	owners     Owners
+	issues     IssueSource // nil이면 close_issue의 소유 팀을 찾지 못한다
+	card       func(approval.Proposal) (signature.Card, error)
+	submission func(action, version string) (Submission, bool)
 }
 
 func (r ownerRoles) CheckApprover(ctx context.Context, p approval.Proposal, approver string) error {
 	if err := r.next.CheckApprover(ctx, p, approver); err != nil {
 		return err
 	}
-	if !slices.Contains(issueActions, p.Action) {
+	c, err := r.shownCard(p)
+	if err != nil {
+		return err
+	}
+	sub, ok := r.submission(p.Action, c.Action.Version)
+	if !ok {
+		return fmt.Errorf("%w: %q 버전 %q의 승인 조건 없음", signature.ErrActionDef, p.Action, c.Action.Version)
+	}
+	if sub.RoleScope != scopeTargetOwner {
 		return nil
 	}
-	team, err := r.ownerTeam(ctx, p)
+	team, err := r.ownerTeam(ctx, p, c)
 	if err != nil {
 		return err
 	}
@@ -104,14 +111,15 @@ func (r ownerRoles) CheckApprover(ctx context.Context, p approval.Proposal, appr
 	return nil
 }
 
-// ownerTeam은 이슈 대상의 소유 팀이다. 어느 단계든 값이 없으면 approval.ErrOwnerUnknown이다.
-func (r ownerRoles) ownerTeam(ctx context.Context, p approval.Proposal) (string, error) {
-	params, err := r.shownParams(p)
-	if err != nil {
-		return "", err
-	}
-	if p.Action == actionCloseIssue {
+// ownerTeam은 대상의 소유 팀이다. 찾을 방법이 없는 액션이거나 어느 단계든 값이 없으면 approval.ErrOwnerUnknown이다.
+func (r ownerRoles) ownerTeam(ctx context.Context, p approval.Proposal, c signature.Card) (string, error) {
+	params := stringParams(c)
+	switch p.Action {
+	case actionCreateIssue:
+	case actionCloseIssue:
 		return r.closeOwner(ctx, p.Target, params)
+	default:
+		return "", approval.ErrOwnerUnknown
 	}
 	// 실행기는 container에 쓴다. 대상과 다르면 어느 쪽의 소유 팀인지 정할 수 없다.
 	if params["container"] != p.Target {
@@ -153,35 +161,39 @@ func lookup(owners map[string]string, key string) (string, error) {
 	return team, nil
 }
 
-// shownParams는 승인자가 본 카드의 문자열 인자다. 지금 읽은 인자가 카드와 다르면 ErrProposalChanged다.
-func (r ownerRoles) shownParams(p approval.Proposal) (map[string]string, error) {
+// shownCard는 승인자가 본 카드다. 지금 읽은 인자가 카드와 다르면 ErrProposalChanged다.
+func (r ownerRoles) shownCard(p approval.Proposal) (signature.Card, error) {
 	c, err := r.card(p)
 	if err != nil {
-		return nil, err
+		return signature.Card{}, err
 	}
 	sum, err := c.SHA256()
 	if err != nil {
-		return nil, err
+		return signature.Card{}, err
 	}
 	if sum != p.CardSHA256 {
-		return nil, approval.ErrProposalChanged
+		return signature.Card{}, approval.ErrProposalChanged
 	}
+	return c, nil
+}
+
+func stringParams(c signature.Card) map[string]string {
 	params := map[string]string{}
 	for _, cp := range c.Action.Params {
 		if v, ok := cp.Value.StringValue(); ok {
 			params[cp.Name] = v
 		}
 	}
-	return params, nil
+	return params
 }
 
-// loadOwners는 소유 팀 파일을 읽는다. 이슈 액션이 있는데 파일이 없으면 오류다.
-func loadOwners(path string, rules map[string]Rule) (Owners, error) {
+// loadOwners는 소유 팀 파일을 읽는다. 소유 팀이 승인하는 액션을 켰는데 파일이 없으면 오류다.
+func loadOwners(path string, submissions map[actionVersion]Submission) (Owners, error) {
 	var o Owners
 	if path == "" {
-		for _, action := range issueActions {
-			if _, ok := rules[action]; ok {
-				return o, errors.New("APPROVAL_OWNERS_FILE 없음: " + action + "의 소유 팀을 찾을 수 없음")
+		for k, s := range submissions {
+			if s.RoleScope == scopeTargetOwner {
+				return o, errors.New("APPROVAL_OWNERS_FILE 없음: " + k.action + "의 소유 팀을 찾을 수 없음")
 			}
 		}
 		return o, nil
