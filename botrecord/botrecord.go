@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -97,6 +98,9 @@ func toRun(e approval.Event, version string) record.Run {
 	}
 	if e.Role != "" {
 		attrs[attrRole] = e.Role
+	}
+	if strings.HasPrefix(e.Actor, approval.PolicyPrefix) {
+		attrs[record.Trigger] = "bot"
 	}
 	switch e.Kind {
 	case approval.EventProposed:

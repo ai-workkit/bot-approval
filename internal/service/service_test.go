@@ -147,21 +147,23 @@ func (d *directory) Role(_ context.Context, subject string, roles []string, team
 }
 
 type fixture struct {
-	t         *testing.T
-	handler   http.Handler
-	source    *source
-	store     *faultStore
-	delivery  *delivery
-	roles     *directory
-	signer    *signature.Signer
-	files     Files
-	keys      map[string]reqauth.Key
-	log       *bytes.Buffer
-	now       time.Time
-	params    signature.Params
-	version   string
-	detailErr error
-	detailOK  int // detailErr를 내기 전에 성공할 읽기 수
+	t           *testing.T
+	handler     http.Handler
+	source      *source
+	store       *faultStore
+	delivery    *delivery
+	roles       *directory
+	signer      *signature.Signer
+	files       Files
+	keys        map[string]reqauth.Key
+	log         *bytes.Buffer
+	now         time.Time
+	params      signature.Params
+	version     string
+	attachments []signature.Attachment
+	deps        Deps
+	detailErr   error
+	detailOK    int // detailErr를 내기 전에 성공할 읽기 수
 }
 
 func newFixture(t *testing.T, edit ...func(*Deps)) *fixture {
@@ -206,7 +208,7 @@ func newFixtureWith(t *testing.T, files Files, edit ...func(*Deps)) *fixture {
 				}
 				f.detailOK--
 			}
-			return signature.ActionDetail{TypeVersion: f.version, Params: f.params}, nil
+			return signature.ActionDetail{TypeVersion: f.version, Params: f.params, Attachments: f.attachments}, nil
 		}),
 	})
 	if err != nil {
@@ -220,6 +222,7 @@ func newFixtureWith(t *testing.T, files Files, edit ...func(*Deps)) *fixture {
 	for _, e := range edit {
 		e(&deps)
 	}
+	f.deps = deps
 	if f.handler, err = New(deps); err != nil {
 		t.Fatal(err)
 	}

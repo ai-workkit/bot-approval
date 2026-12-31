@@ -249,6 +249,8 @@ func TestToRun(t *testing.T) {
 		{"failed check", approval.Event{Kind: approval.EventFailed, Actor: "lead-a", Err: fmt.Errorf("%w: x", approval.ErrInvalidArguments)},
 			map[string]string{"bot.execution_status": "failure", "bot.category": "invalid_arguments"},
 			nil},
+		{"policy approval", approval.Event{Kind: approval.EventApproval, Actor: "policy:post_review_comment@0123456789abcdef", Approvals: 1},
+			map[string]string{"bot.trigger": "bot", "bot.approved_by": "policy:post_review_comment@0123456789abcdef"}, nil},
 		{"rejected", approval.Event{Kind: approval.EventRejected, Actor: "lead-a"},
 			map[string]string{"bot.approval_status": "rejected", "bot.execution_status": "success"},
 			[]string{"bot.approved_by"}},

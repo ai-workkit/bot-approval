@@ -62,6 +62,8 @@ type Handler struct {
 	Run       func(ctx context.Context, target string) error
 	// MinApprovals는 이 행동에 필요한 최소 승인자 수다. 제안의 Required가 더 작으면 이 값으로 올린다.
 	MinApprovals int
+	// Policy면 사람은 승인도 거절도 하지 못하고 ApprovePolicy만 승인한다. PolicyAction 밖의 행동에는 효과가 없다.
+	Policy bool
 }
 
 var cardHashRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -164,19 +166,8 @@ func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSH
 		g.refuse(ctx, p, approver, res.Approvals, err)
 		return res, err
 	}
-	switch {
-	case rec.Claimed:
-		return refuse(ErrAlreadyExecuted)
-	case rec.Rejected:
-		return refuse(ErrRejected)
-	case !g.now().Before(p.ExpiresAt):
-		return refuse(ErrExpired)
-	case p.BoundSHA != "" && p.BoundSHA != currentSHA:
-		return refuse(fmt.Errorf("%w: 승인 대상 %s, 지금 %s", ErrSHAMismatch, p.BoundSHA, currentSHA))
-	case p.CardSHA256 != cardSHA256:
-		return refuse(ErrCardMismatch)
-	case approver == p.RequestedBy:
-		return refuse(ErrSelfApproval)
+	if err := g.blocked(rec, approver, currentSHA, cardSHA256); err != nil {
+		return refuse(err)
 	}
 	h, ok := g.handler(p.Action)
 	if !ok {
@@ -186,10 +177,42 @@ func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSH
 	if err != nil {
 		return refuse(err)
 	}
-	approvals, claimed, err := g.store.AddApproval(ctx, id, approver, role, g.now())
+	var sign signFunc
+	if issuer := g.getIssuer(); issuer != nil {
+		sign = issuer.Issue
+	}
+	return g.approve(ctx, h, p, approver, role, res, sign)
+}
+
+// blocked는 사람 승인과 정책 승인이 함께 거치는 검사다. 막을 이유가 없으면 nil이다.
+func (g *Gate) blocked(rec Record, approver, currentSHA, cardSHA256 string) error {
+	p := rec.Proposal
+	switch {
+	case rec.Claimed:
+		return ErrAlreadyExecuted
+	case rec.Rejected:
+		return ErrRejected
+	case !g.now().Before(p.ExpiresAt):
+		return ErrExpired
+	case p.BoundSHA != "" && p.BoundSHA != currentSHA:
+		return fmt.Errorf("%w: 승인 대상 %s, 지금 %s", ErrSHAMismatch, p.BoundSHA, currentSHA)
+	case p.CardSHA256 != cardSHA256:
+		return ErrCardMismatch
+	case approver == p.RequestedBy:
+		return ErrSelfApproval
+	}
+	return nil
+}
+
+// signFunc는 선점한 제안의 승인 문서를 만든다.
+type signFunc func(rec Record, now time.Time) ([]byte, error)
+
+// approve는 검사를 마친 승인을 저장소에 더하고, 이번 승인으로 선점했으면 서명하거나 실행한다. sign이 nil이면 Run을 부른다.
+func (g *Gate) approve(ctx context.Context, h Handler, p Proposal, approver, role string, res Result, sign signFunc) (Result, error) {
+	approvals, claimed, err := g.store.AddApproval(ctx, p.ID, approver, role, g.now())
 	if err != nil {
 		if refusal(err) {
-			return refuse(err)
+			g.refuse(ctx, p, approver, res.Approvals, err)
 		}
 		return res, err
 	}
@@ -203,8 +226,8 @@ func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSH
 	if err := h.precheck(ctx, p.Target); err != nil {
 		return g.finish(ctx, res, p, approver, approvals, start, err)
 	}
-	if issuer := g.getIssuer(); issuer != nil {
-		return g.issue(ctx, issuer, res, p, approver, approvals, start)
+	if sign != nil {
+		return g.issue(ctx, sign, res, p, approver, approvals, start)
 	}
 	return g.finish(ctx, res, p, approver, approvals, start, h.Run(ctx, p.Target))
 }
@@ -237,11 +260,11 @@ func (g *Gate) finish(ctx context.Context, res Result, p Proposal, approver stri
 
 // issue는 승인 수가 찬 제안에 서명한 승인 문서를 발급한다. 실행은 문서를 검증하는 쪽이 한다.
 // 선점은 이미 끝났으므로 같은 제안에 두 번 서명하지 않는다. 문서를 잃어도 다시 발급하지 않고 새 제안을 만든다.
-func (g *Gate) issue(ctx context.Context, issuer Issuer, res Result, p Proposal, approver string, approvals int, start time.Time) (Result, error) {
+func (g *Gate) issue(ctx context.Context, sign signFunc, res Result, p Proposal, approver string, approvals int, start time.Time) (Result, error) {
 	rec, err := g.store.Get(ctx, p.ID)
 	var envelope []byte
 	if err == nil {
-		envelope, err = issuer.Issue(rec, g.now())
+		envelope, err = sign(rec, g.now())
 	}
 	if err != nil {
 		return g.finish(ctx, res, p, approver, approvals, start, fmt.Errorf("%w: %v", ErrSignFailed, err))
