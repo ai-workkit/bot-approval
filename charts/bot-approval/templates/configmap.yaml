@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bot-approval
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "bot-approval.selector" . | nindent 4 }}
+data:
+  rules.json: {{ toJson .Values.rules | quote }}
+  users.json: {{ toJson .Values.users | quote }}
+  {{- with .Values.owners }}
+  owners.json: {{ toJson . | quote }}
+  {{- end }}

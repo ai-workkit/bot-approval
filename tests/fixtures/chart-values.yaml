@@ -1,0 +1,28 @@
+# 차트 테스트에 쓰는 값. 모두 가짜
+image: {tag: "git-000000000000@sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+keyID: k1
+slackAppID: A0001
+rules:
+  create_issue: {min_approvals: 2, skip_sign_rules: true}
+  close_issue: {min_approvals: 2}
+users: {T0001/U0001: "person:alice"}
+owners:
+  jira_project_owners: {PROJ: "team:devex"}
+  repo_owned_by: {ai-workkit/bot-guard: "team:devex"}
+proposalAPI:
+  url: https://ontology.test:8443
+  caSecret: {name: ontology-tls}
+otlpTracesURL: http://otel-collector.test:4318/v1/traces
+database:
+  host: runtime-pg-rw.test
+  caSecret: {name: runtime-pg-ca}
+secrets:
+  seed: {name: bot-approval, key: seed}
+  callerKeys: {name: bot-approval, key: caller-keys}
+  proposalAPIKey: {name: bot-approval, key: proposal-api-key}
+  databasePassword: {name: bot-approval-db, key: password}
+network:
+  ontology: {podLabels: {app.kubernetes.io/name: ontology}}
+  runtime: {podLabels: {app.kubernetes.io/name: bot-runtime}}
+  database: {podLabels: {cnpg.io/cluster: runtime-pg}}
+  collector: {podLabels: {app.kubernetes.io/name: otel-collector}}

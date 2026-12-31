@@ -35,7 +35,7 @@
 - 정책 승인 직전에 규칙과 지금 커밋을 확인하는 `PolicyChecker` 구현(#13, #15). 없어서 `post_review_comment`를 켤 수 없음
 - Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
 - 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
-- 컨테이너 이미지와 OCI 차트
+- 발행한 컨테이너 이미지와 OCI 차트. 만드는 코드와 발행 워크플로는 있고 아직 발행하지 않음(아래 「이미지와 차트」)
 - 서명 직전 검증 규칙(정의의 `stages`에 있는 `sign`) 실행, 파라미터의 필수 여부와 범위 확인(#13). 규칙이 있는 액션은 규칙 파일에 `skip_sign_rules`를 적어야 켜짐
 - `bind_sha`가 있는 액션(`open_pr`, `post_review_comment`, `promote_deploy`, `rollback_deploy`)의 승인(#13). 클릭 시점의 커밋을 읽을 곳이 없어 접수하지 않음
 - 이슈 밖의 `role_scope: target_owner` 액션(`mute_alert`, `unmute_alert`, `dismiss_review_comment` 등)의 승인(#13). 소유 팀을 찾을 곳이 없어 클릭을 `owner_unknown`으로 거부함
@@ -234,6 +234,28 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - `close_issue`는 클릭할 때마다 온톨로지에서 `Issue` 객체를 읽어 소유 팀을 찾는다(`internal/proposalapi`). 주소, 키, CA는 제안 API와 같은 설정을 쓰고 형식은 [docs/gate-api.md](docs/gate-api.md) 「이슈 조회 API 응답 형식」이다
 - 온톨로지에 없는 이슈는 `owner_unknown`으로 거부한다. 응답이 없거나 형식이 틀리거나 신선도 목표를 넘긴(`stale`) 이슈는 `role_unavailable`이고 다시 누를 수 있다
 - `repo_owned_by`는 온톨로지에서 저장소의 소유 팀을 읽는 API가 생기기 전까지 쓰는 사본이다. CODEOWNERS가 바뀌면 파일을 고치고 재시작한다. 팀의 구성원이 바뀌는 것은 온톨로지가 안다
+
+## 이미지와 차트
+
+| 파일 | 하는 일 |
+|---|---|
+| `Dockerfile`, `scripts/build-image.sh` | `approval-gate`, `approval-pubkey`, `migrations/`만 든 이미지. 사용자 65532, 셸 없음 |
+| `charts/bot-approval` | Deployment, Service, NetworkPolicy, 설정 파일, 승인 문서 볼륨. 값의 형식은 `values.schema.json` |
+| `scripts/package-chart.sh` | 이미지 다이제스트를 차트의 기본값에 적어 묶음 |
+| `.github/workflows/image.yml` | PR과 `main`에서는 만들어 검사만 함. 발행은 `main`에서 직접 실행할 때만(`workflow_dispatch`) |
+
+```sh
+sh scripts/build-image.sh dev arm64 --load -t bot-approval:dev # 이 기기의 아키텍처로
+tests/image.sh # 이미지 안의 게이트로 제안, 승인, 승인 문서 발급까지
+tests/chart.sh # 렌더링과 설정 검사. helm, yq가 필요함
+```
+
+- 발행하면 이미지는 `ghcr.io/ai-workkit/bot-approval:git-<커밋 12자>`, 차트는 `oci://ghcr.io/ai-workkit/charts/bot-approval`의 `0.1.0-git-<커밋 12자>`다. 차트 하나가 같은 커밋의 이미지와 마이그레이션을 가리킨다
+- 이미지에 시스템 인증서가 없다. 온톨로지와 DB의 CA는 Secret으로 준다. 인증서가 필요한 `https` 수집기는 쓸 수 없다
+- 차트는 마이그레이션을 돌리지 않는다. `bot-deploy`의 마이그레이션 Job이 이미지의 `/migrations`를 읽는다
+- 비밀값은 Secret의 이름과 키만 받는다. DB 비밀번호는 `PGPASSWORD`로 주므로 접속 문자열에 넣지 않는다
+- 볼륨의 폴더는 다른 사용자도 읽을 수 있어 게이트가 거부한다. init 컨테이너가 `approval-gate prepare-outbox`로 그 안에 `documents`를 0700으로 만든다. 문서를 읽는 쪽은 같은 사용자(65532)로 돌아야 한다
+- 승인 문서 볼륨을 파드 하나만 써서 레플리카는 1이다. 새 판은 앞 파드를 내린 뒤 뜬다
 
 ## IP 차단
 

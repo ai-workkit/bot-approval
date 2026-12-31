@@ -79,6 +79,9 @@ func randomHex(t *testing.T) string {
 
 func build(t *testing.T) string {
 	t.Helper()
+	if bin := os.Getenv("TEST_GATE_BIN"); bin != "" { // tests/image.sh가 이미지 안의 실행 파일을 가리킨다
+		return bin
+	}
 	bin := filepath.Join(t.TempDir(), "approval-gate")
 	out, err := exec.Command("go", "build", "-race", "-o", bin, ".").CombinedOutput()
 	if err != nil {
@@ -514,6 +517,47 @@ func flow(t *testing.T, h *harness) string {
 
 func TestBinary_ProposeApproveSign(t *testing.T) {
 	flow(t, newHarness(t))
+}
+
+// 쿠버네티스 볼륨의 폴더는 다른 사용자도 읽을 수 있어 그대로는 시작하지 않는다. 그 안에 만든 폴더에서는 시작한다.
+func TestBinary_PrepareOutbox(t *testing.T) {
+	h := newHarness(t)
+	volume := t.TempDir()
+	if err := os.Chmod(volume, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	h.env["APPROVAL_OUTBOX_DIR"] = volume
+	if out, err := h.command(h.env).CombinedOutput(); err == nil || !strings.Contains(string(out), "다른 사용자 권한이 없는 폴더여야 함") {
+		t.Fatalf("다른 사용자가 읽는 폴더로 시작함: %v\n%s", err, out)
+	}
+
+	h.outbox = filepath.Join(volume, "documents")
+	h.env["APPROVAL_OUTBOX_DIR"] = h.outbox
+	prepare := func(args ...string) (int, string) {
+		t.Helper()
+		cmd := h.command(h.env)
+		cmd.Args = append(cmd.Args, args...)
+		out, err := cmd.CombinedOutput()
+		if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
+			t.Fatal(err)
+		}
+		return cmd.ProcessState.ExitCode(), string(out)
+	}
+	for range 2 { // 파드가 다시 뜨면 폴더가 이미 있다
+		if code, out := prepare("prepare-outbox"); code != 0 {
+			t.Fatalf("prepare-outbox %d\n%s", code, out)
+		}
+	}
+	info, err := os.Stat(h.outbox)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("폴더 %v %v", info, err)
+	}
+	for _, args := range [][]string{{"prepare"}, {"prepare-outbox", "x"}} {
+		if code, out := prepare(args...); code != exitConfig {
+			t.Errorf("%q: %d\n%s", args, code, out)
+		}
+	}
+	flow(t, h)
 }
 
 // 온톨로지에서 읽은 이슈의 소유 팀 구성원만 close_issue를 승인할 수 있다.

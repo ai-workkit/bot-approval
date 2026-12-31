@@ -685,6 +685,16 @@ type Delivery interface {
 | 차트에 담는 것 | Deployment, Service, NetworkPolicy(관문과 온톨로지만 접속), 승인 문서 볼륨. 마이그레이션 Job은 `bot-deploy#23` 방식 |
 | 비밀값 | Secret을 환경 변수로 주입하고 `_ENV` 키를 씀 |
 
+- 만든 것은 `Dockerfile`, `charts/bot-approval`(#47). 위 표에서 정하지 않은 것
+
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 발행 시점 | 사람이 `main`에서 실행할 때만 | 레지스트리에 올린 이름과 공개 범위는 되돌리기 어려움. `bot-deploy`가 고정할 커밋만 있으면 됨 |
+| 승인 문서 폴더의 권한 | init 컨테이너가 볼륨 안에 0700 폴더를 만듦(`prepare-outbox`) | 볼륨의 최상위 폴더는 다른 사용자 권한이 있음. 게이트의 폴더 검사를 풀지 않음 |
+| 레플리카 | 1, `Recreate` | 승인 문서 볼륨이 `ReadWriteOnce` |
+| 온톨로지의 CA | 필수 값 | 이미지에 시스템 인증서가 없음. 빠뜨리면 렌더링에서 실패 |
+| NetworkPolicy의 상대 | 빈 라벨을 거부 | 빈 `podSelector`는 네임스페이스의 모든 파드를 뜻함 |
+
 - 쿠버네티스에서 `_FILE`을 쓰지 않는 이유: `fsGroup`이 있으면 kubelet이 읽기 전용 볼륨 파일에 그룹 읽기(`0440`)를 더해 소유자 전용 검사에 걸림
 
 ### 파일별 변경
