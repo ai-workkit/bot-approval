@@ -121,6 +121,14 @@ func (s *Signer) PublicKey() string {
 	return base64.RawURLEncoding.EncodeToString(s.pub)
 }
 
+// Verifier는 이 서명자가 발급한 문서를 다시 확인하는 검증기다.
+func (s *Signer) Verifier() (*Verifier, error) {
+	return NewVerifier(VerifierConfig{
+		Keys: map[string]string{s.keyID: s.PublicKey()}, MinApprovers: 1,
+		MaxTTL: time.Duration(s.maxTTL) * time.Second, ClockSkew: time.Minute, Actions: s.actions,
+	})
+}
+
 // GuardConfigKey는 bot-guard `guard.toml`에 붙여 넣을 `[[approval.keys]]` 조각이다.
 func (s *Signer) GuardConfigKey() string {
 	return fmt.Sprintf("[[approval.keys]]\nid = %q\npublic_key = %q\n", s.keyID, s.PublicKey())

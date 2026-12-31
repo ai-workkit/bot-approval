@@ -52,6 +52,10 @@ func (s *server) approvePolicy(ctx context.Context, e *entry, p approval.Proposa
 	e.approver = signature.PolicyApprover(p.Action, c.Action.Version)
 	res, err := s.gate.ApprovePolicy(ctx, p.ID, e.approver, currentSHA, p.CardSHA256)
 	e.approvals = res.Approvals
+	if res.Kept {
+		e.outcome = outcomeSigned
+		return 0, nil, true
+	}
 	if res.Envelope != "" {
 		// 결과 기록이 실패해도 서명은 끝났고 다시 발급하지 않으므로 전달한다.
 		if derr := s.deliver(ctx, p.ID, res.Envelope); derr != nil {

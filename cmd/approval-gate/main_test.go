@@ -331,9 +331,13 @@ func (p *process) stop() {
 
 // send는 서명한 요청을 보낸다. 시험 goroutine이 아닌 곳에서도 부른다.
 func (p *process) send(caller, path, body string) (int, string, error) {
+	return p.request(http.MethodPost, caller, path, body)
+}
+
+func (p *process) request(method, caller, path, body string) (int, string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, p.url+path, strings.NewReader(body))
 	if err != nil {
 		return 0, "", err
 	}
@@ -663,6 +667,34 @@ func TestBinary_DecisionsOffByDefault(t *testing.T) {
 	if got := h.decided(3); !slices.Equal(got, allDecisions) {
 		t.Fatalf("결정 %v\n%s", got, p.log)
 	}
+	p.stop()
+}
+
+// 켠 실행 파일도 bot-guard가 실행하는 액션의 문서는 폴더로만 보내고, 끄면 조회 경로가 없다.
+func TestBinary_EnvelopeAPI(t *testing.T) {
+	h := newHarness(t)
+	const path = "/v1/approvals/prop-0001/envelope"
+	read := func(p *process, caller string) (int, string) {
+		t.Helper()
+		code, body, err := p.request(http.MethodGet, caller, path, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, body
+	}
+	p := h.start(h.env)
+	if code, body := read(p, service.CallerRuntime); code != 404 || strings.Contains(body, "code") {
+		t.Fatalf("끈 경로가 답함: %d %s", code, body)
+	}
+	p.stop()
+
+	h.env["APPROVAL_ENVELOPE_API"] = "true"
+	flow(t, h)
+	p = h.start(h.env)
+	code, body := read(p, service.CallerRuntime)
+	want(t, code, body, 404, `{"code":"no_envelope"}`)
+	code, body = read(p, service.CallerOntology)
+	want(t, code, body, 403, `{"code":"wrong_caller"}`)
 	p.stop()
 }
 

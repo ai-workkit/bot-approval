@@ -20,7 +20,10 @@ import (
 // Store는 Postgres에 승인 상태를 둔다. 제안 내용은 담지 않는다.
 type Store struct{ pool *pgxpool.Pool }
 
-var _ approval.StateStore = (*Store)(nil)
+var (
+	_ approval.StateStore    = (*Store)(nil)
+	_ approval.EnvelopeStore = (*Store)(nil)
+)
 
 // Open은 connString(URL 또는 key=value 형식)으로 연결 풀을 열고 표가 있는지 확인한다.
 func Open(ctx context.Context, connString string) (*Store, error) {
@@ -163,6 +166,14 @@ func (s *Store) Reject(ctx context.Context, id, approver, role string, at time.T
 	})
 }
 
+// finishError는 결과를 적지 못한 제안이 없는 제안인지, 적을 수 없는 상태인지 가린다.
+func (s *Store) finishError(ctx context.Context, id string) error {
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("선점 전이거나 이미 결과가 있음: %s", id)
+}
+
 // Finish는 조건부 갱신 한 문장이라 동시에 불려도 한 번만 성공한다.
 func (s *Store) Finish(ctx context.Context, id string, runErr error, at time.Time) error {
 	var msg string
@@ -179,10 +190,48 @@ func (s *Store) Finish(ctx context.Context, id string, runErr error, at time.Tim
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	if _, err := s.Get(ctx, id); err != nil {
+	return s.finishError(ctx, id)
+}
+
+func (s *Store) PrepareEnvelopes(ctx context.Context) error {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT has_table_privilege('approval_envelopes', 'SELECT')
+AND has_table_privilege('approval_envelopes', 'INSERT') AND has_table_privilege('approval_envelopes', 'DELETE')`).Scan(&ok); err != nil {
+		return fmt.Errorf("승인 문서 테이블을 읽을 수 없음(0007 적용 확인): %w", err)
+	}
+	if !ok {
+		return errors.New("approval_envelopes의 SELECT, INSERT, DELETE 권한이 모두 필요함")
+	}
+	return nil
+}
+
+// FinishSigned는 한 문장이라 상태와 문서 가운데 하나만 남을 수 없다.
+func (s *Store) FinishSigned(ctx context.Context, id string, envelope []byte, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `WITH signed AS (
+    UPDATE approval_proposals SET finished_at=$2, run_err='' WHERE id=$1 AND claimed_at<>0 AND finished_at=0 RETURNING id)
+INSERT INTO approval_envelopes (proposal_id, envelope) SELECT id, $3 FROM signed`, id, at.UnixNano(), envelope)
+	if err != nil {
 		return err
 	}
-	return fmt.Errorf("선점 전이거나 이미 결과가 있음: %s", id)
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	return s.finishError(ctx, id)
+}
+
+func (s *Store) Envelope(ctx context.Context, id string) ([]byte, error) {
+	var envelope []byte
+	err := s.pool.QueryRow(ctx, "SELECT envelope FROM approval_envelopes WHERE proposal_id=$1", id).Scan(&envelope)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, approval.ErrNoEnvelope
+	}
+	return envelope, err
+}
+
+func (s *Store) DeleteEnvelopes(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM approval_envelopes e USING approval_proposals p
+WHERE p.id = e.proposal_id AND p.expires_at < $1`, before.UnixNano())
+	return tag.RowsAffected(), err
 }
 
 func (s *Store) FailDelivery(ctx context.Context, id string, at time.Time) error {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/ai-workkit/bot-approval/approval"
 	"github.com/ai-workkit/bot-approval/approval/sqlitestore"
+	"github.com/ai-workkit/bot-approval/defs"
 )
 
 // recorder는 온톨로지처럼 같은 결정을 하나로 기록하는 가짜 API다.
@@ -178,16 +179,20 @@ func TestDecisions_Failures(t *testing.T) {
 // 정책 승인은 사람과 역할 없이 정책의 이름으로 보낸다.
 func TestDecisions_Policy(t *testing.T) {
 	for name, tc := range map[string]struct {
-		delivery error
-		kinds    []approval.EventKind
+		actions string
+		breakIt func(*fixture)
+		kinds   []approval.EventKind
 	}{
-		"서명":    {nil, []approval.EventKind{"approval", "signed"}},
-		"전달 실패": {errors.New("disk full"), []approval.EventKind{"approval", "signed", "failed"}},
+		"서명": {string(defs.ActionsJSON), func(*fixture) {}, []approval.EventKind{"approval", "signed"}},
+		"저장 실패": {string(defs.ActionsJSON), func(f *fixture) { f.store.finishSigned = errors.New("disk full") },
+			[]approval.EventKind{"approval", "failed"}},
+		"전달 실패": {guardPolicyActions(t), func(f *fixture) { f.delivery.err = errors.New("disk full") },
+			[]approval.EventKind{"approval", "signed", "failed"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			api := &recorder{}
-			f, _ := policyFixture(t)
-			f.delivery.err = tc.delivery
+			f, _ := policyFixtureFor(t, tc.actions)
+			tc.breakIt(f)
 			f.propose("prop-0001")
 			f.sender(api).sendAll(t.Context())
 			got := api.recorded["prop-0001"]

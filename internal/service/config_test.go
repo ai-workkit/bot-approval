@@ -106,6 +106,16 @@ func TestConfig_SendDecisionsIsOptIn(t *testing.T) {
 	}
 }
 
+func TestConfig_EnvelopeAPIIsOptIn(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		env := validEnv(t)
+		env["APPROVAL_ENVELOPE_API"] = value
+		if c, _, err := loadAll(t, env); err != nil || c.EnvelopeAPI != want {
+			t.Errorf("%q: %v %v", value, c.EnvelopeAPI, err)
+		}
+	}
+}
+
 func TestConfig_RejectsBadValues(t *testing.T) {
 	cases := [][2]string{
 		{"APPROVAL_STORE", "memory"},
@@ -113,6 +123,7 @@ func TestConfig_RejectsBadValues(t *testing.T) {
 		{"APPROVAL_MAX_TTL_SECS", "0"}, {"APPROVAL_MAX_TTL_SECS", "86401"}, {"APPROVAL_MAX_TTL_SECS", "1h"},
 		{"APPROVAL_SEED_FILE", "x"}, // SEED_ENV와 함께
 		{"APPROVAL_SEND_DECISIONS", "yes"}, {"APPROVAL_SEND_DECISIONS", "1"},
+		{"APPROVAL_ENVELOPE_API", "yes"}, {"APPROVAL_ENVELOPE_API", "1"},
 		{"APPROVAL_SEED_ENV", "APPROVAL_KEY_ID"}, {"APPROVAL_SEED_ENV", "TEST_NOT_SET"},
 		{"APPROVAL_PROPOSAL_API_CA_FILE", "/nonexistent"},
 		{"APPROVAL_PROPOSAL_API_CA_FILE", writeFile(t, "ca", "not pem", 0o600)},

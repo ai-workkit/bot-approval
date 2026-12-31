@@ -49,6 +49,8 @@ const (
 	codeUnknownUser         = "unknown_user"
 	codeSignFailed          = "sign_failed"
 	codeDeliveryFailed      = "delivery_failed"
+	codeNotSigned           = "not_signed"
+	codeNoEnvelope          = "no_envelope"
 
 	outcomeRecorded = "recorded"
 	outcomeSigned   = "signed"
@@ -70,6 +72,7 @@ type Deps struct {
 	AppID      string            // 승인 앱의 api_app_id
 	CallerKeys map[string][]reqauth.Key
 	Delivery   Delivery
+	Envelopes  approval.EnvelopeStore // States와 같은 DB. nil이면 조회 API가 없고 게시기가 실행하는 액션을 켤 수 없다
 	Log        *slog.Logger
 	Now        func() time.Time // nil이면 time.Now
 	Decided    func()           // 결정이 저장됐을 수 있을 때 부른다. nil이면 부르지 않음
@@ -77,9 +80,10 @@ type Deps struct {
 
 type server struct {
 	Deps
-	store  approval.Store
-	gate   *approval.Gate
-	worker *slackcb.Worker
+	store    approval.Store
+	gate     *approval.Gate
+	worker   *slackcb.Worker
+	verifier *signature.Verifier
 }
 
 // New는 게이트를 조립하고 HTTP 처리를 돌려준다.
@@ -97,7 +101,11 @@ func New(d Deps) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	gate := approval.New(store, d.Now).WithIssuer(d.Signer)
+	verifier, err := d.Signer.Verifier()
+	if err != nil {
+		return nil, err
+	}
+	gate := approval.New(store, d.Now).WithIssuer(d.Signer).WithEnvelopes(d.Envelopes)
 	if d.Recorder != nil {
 		gate.WithRecorder(d.Recorder)
 	}
@@ -107,14 +115,22 @@ func New(d Deps) (http.Handler, error) {
 		if policy && d.Policy == nil {
 			return nil, fmt.Errorf("service: %q는 sign 단계 규칙과 지금 커밋을 확인할 PolicyChecker 없이 켤 수 없음", action)
 		}
+		publisher := d.Files.publisher[action]
+		if publisher && d.Envelopes == nil {
+			// 받아 주면 그 문서가 bot-guard 폴더로 간다.
+			return nil, fmt.Errorf("service: %q는 게시기가 실행하는 액션이라 APPROVAL_ENVELOPE_API 없이 켤 수 없음", action)
+		}
 		// 발급기가 있어 Run은 불리지 않는다. 실행은 승인 문서를 검증하는 쪽이 한다.
-		gate.Register(action, approval.Handler{Roles: roles, MinApprovals: rule.MinApprovals, Policy: policy})
+		gate.Register(action, approval.Handler{Roles: roles, MinApprovals: rule.MinApprovals, Policy: policy, KeepEnvelope: publisher})
 	}
-	s := &server{Deps: d, store: store, gate: gate, worker: &slackcb.Worker{Gate: gate}}
+	s := &server{Deps: d, store: store, gate: gate, worker: &slackcb.Worker{Gate: gate}, verifier: verifier}
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/proposals", s.route(CallerOntology, maxProposalBytes, s.propose))
 	mux.Handle("POST /v1/interactions", s.route(CallerRuntime, maxInteractionBytes, s.interact))
+	if d.Envelopes != nil {
+		mux.Handle("GET /v1/approvals/{id}/envelope", s.route(CallerRuntime, 0, s.envelope))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		s.write(w, http.StatusOK, status{"ok"})
 	})
@@ -397,6 +413,9 @@ func (s *server) interact(r *http.Request, body []byte, e *entry) (int, any) {
 	done := func(outcome, code string, cause error) (int, any) {
 		e.outcome, e.code, e.err = outcome, code, cause
 		return http.StatusOK, outcomeBody{Outcome: outcome, Code: code, Approvals: res.Approvals, Required: res.Required}
+	}
+	if res.Kept {
+		return done(outcomeSigned, "", err)
 	}
 	if res.Envelope != "" {
 		// 결과 기록이 실패해도 서명은 끝났고 다시 발급하지 않으므로 전달한다.

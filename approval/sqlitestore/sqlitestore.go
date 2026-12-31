@@ -79,10 +79,20 @@ ALTER TABLE proposals ADD COLUMN decision_refusal TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 5;
 `
 
+// envelopeSchema는 승인 문서를 두기로 했을 때만 만든다. 기존 테이블을 바꾸지 않아 스키마 판은 그대로이고 옛 실행 파일도 그 파일을 연다.
+const envelopeSchema = `
+CREATE TABLE IF NOT EXISTS envelopes (
+    proposal_id TEXT PRIMARY KEY REFERENCES proposals(id),
+    envelope    BLOB NOT NULL
+)`
+
 // Store는 SQLite 파일에 승인 상태를 둔다. 제안 내용은 담지 않는다.
 type Store struct{ db *sql.DB }
 
-var _ approval.StateStore = (*Store)(nil)
+var (
+	_ approval.StateStore    = (*Store)(nil)
+	_ approval.EnvelopeStore = (*Store)(nil)
+)
 
 // Open은 path의 SQLite 파일을 열고 스키마를 준비한다.
 // _pragma 값은 SQL로 실행되므로 DSN은 상수 형식으로만 만들고 경로의 ?와 #는 거부한다.
@@ -310,39 +320,76 @@ func (s *Store) Finish(ctx context.Context, id string, runErr error, at time.Tim
 	if runErr != nil {
 		msg = runErr.Error()
 	}
-	return s.updateOne(ctx, id, "선점 전이거나 이미 결과가 있음",
+	return s.inTx(ctx, func(tx *sql.Tx) error { return finish(ctx, tx, id, msg, at) })
+}
+
+func finish(ctx context.Context, tx *sql.Tx, id, msg string, at time.Time) error {
+	return updateOne(ctx, tx, id, "선점 전이거나 이미 결과가 있음",
 		"UPDATE proposals SET finished_at=?, run_err=? WHERE id=? AND claimed_at!=0 AND finished_at=0", at.UnixNano(), msg, id)
 }
 
+func (s *Store) PrepareEnvelopes(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, envelopeSchema)
+	return err
+}
+
+func (s *Store) FinishSigned(ctx context.Context, id string, envelope []byte, at time.Time) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := finish(ctx, tx, id, "", at); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO envelopes (proposal_id, envelope) VALUES (?,?)", id, envelope)
+		return err
+	})
+}
+
+func (s *Store) Envelope(ctx context.Context, id string) ([]byte, error) {
+	var envelope []byte
+	err := s.db.QueryRowContext(ctx, "SELECT envelope FROM envelopes WHERE proposal_id=?", id).Scan(&envelope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, approval.ErrNoEnvelope
+	}
+	return envelope, err
+}
+
+func (s *Store) DeleteEnvelopes(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx,
+		"DELETE FROM envelopes WHERE proposal_id IN (SELECT id FROM proposals WHERE expires_at < ?)", before.UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (s *Store) FailDelivery(ctx context.Context, id string, at time.Time) error {
-	return s.updateOne(ctx, id, "서명 전이거나 이미 전달 실패를 적음",
-		"UPDATE proposals SET delivery_failed_at=? WHERE id=? AND finished_at!=0 AND run_err='' AND delivery_failed_at=0", at.UnixNano(), id)
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		return updateOne(ctx, tx, id, "서명 전이거나 이미 전달 실패를 적음",
+			"UPDATE proposals SET delivery_failed_at=? WHERE id=? AND finished_at!=0 AND run_err='' AND delivery_failed_at=0", at.UnixNano(), id)
+	})
 }
 
 // updateOne은 제안 하나를 고친다. 고친 행이 없으면 없는 제안이거나 conflict다.
-func (s *Store) updateOne(ctx context.Context, id, conflict, query string, args ...any) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 1 {
-			return nil
-		}
-		var one int
-		err = tx.QueryRowContext(ctx, "SELECT 1 FROM proposals WHERE id=?", id).Scan(&one)
-		if errors.Is(err, sql.ErrNoRows) {
-			return approval.ErrUnknownProposal
-		}
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("%s: %s", conflict, id)
-	})
+func updateOne(ctx context.Context, tx *sql.Tx, id, conflict, query string, args ...any) error {
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 1 {
+		return nil
+	}
+	var one int
+	err = tx.QueryRowContext(ctx, "SELECT 1 FROM proposals WHERE id=?", id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return approval.ErrUnknownProposal
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%s: %s", conflict, id)
 }
 
 // 선점한 제안의 승인 수는 required와 같아 승인자를 세지 않는다. 끝난 제안이 쌓여도 한 번 훑는 데 그친다.

@@ -54,6 +54,7 @@ type Config struct {
 	OutboxDir        string
 	OTLPTracesURL    string
 	SendDecisions    bool
+	EnvelopeAPI      bool
 
 	databaseURL, seed, callerKeys, proposalKey secretRef
 }
@@ -75,7 +76,7 @@ var knownKeys = []string{
 	"APPROVAL_CALLER_KEYS_FILE", "APPROVAL_CALLER_KEYS_ENV",
 	"APPROVAL_PROPOSAL_API_URL", "APPROVAL_PROPOSAL_API_KEY_FILE", "APPROVAL_PROPOSAL_API_KEY_ENV",
 	"APPROVAL_PROPOSAL_API_CA_FILE", "APPROVAL_OUTBOX_DIR", "APPROVAL_OTLP_TRACES_URL",
-	"APPROVAL_SEND_DECISIONS",
+	"APPROVAL_SEND_DECISIONS", "APPROVAL_ENVELOPE_API",
 }
 
 // LoadConfig는 환경 변수를 읽고 검사한다. 빈 값은 없는 것으로 본다. 틀린 값은 모두 모아 돌려준다.
@@ -95,6 +96,13 @@ func LoadConfig() (Config, error) {
 			fail("%s 없음", key)
 		}
 		return v
+	}
+	enabled := func(key string) bool { // 비우면 끈다
+		v := os.Getenv(key)
+		if v != "" && v != "true" && v != "false" {
+			fail("%s는 true나 false여야 함", key)
+		}
+		return v == "true"
 	}
 	secret := func(key string) secretRef {
 		ref := secretRef{key: key, file: os.Getenv(key + "_FILE"), env: os.Getenv(key + "_ENV")}
@@ -118,6 +126,8 @@ func LoadConfig() (Config, error) {
 		ProposalAPIURL: required("APPROVAL_PROPOSAL_API_URL"),
 		OutboxDir:      required("APPROVAL_OUTBOX_DIR"),
 		OTLPTracesURL:  required("APPROVAL_OTLP_TRACES_URL"),
+		SendDecisions:  enabled("APPROVAL_SEND_DECISIONS"),
+		EnvelopeAPI:    enabled("APPROVAL_ENVELOPE_API"),
 		seed:           secret("APPROVAL_SEED"),
 		callerKeys:     secret("APPROVAL_CALLER_KEYS"),
 		proposalKey:    secret("APPROVAL_PROPOSAL_API_KEY"),
@@ -130,13 +140,6 @@ func LoadConfig() (Config, error) {
 	case "":
 	default:
 		fail("APPROVAL_STORE는 sqlite나 postgres여야 함")
-	}
-	switch os.Getenv("APPROVAL_SEND_DECISIONS") {
-	case "", "false":
-	case "true":
-		c.SendDecisions = true
-	default:
-		fail("APPROVAL_SEND_DECISIONS는 true나 false여야 함")
 	}
 	if c.Listen != "" {
 		host, port, err := net.SplitHostPort(c.Listen)

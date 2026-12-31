@@ -11,11 +11,11 @@ import (
 )
 
 const (
-	actionsJSON = `[{"api_version":"action_type.v1","id":"create_issue","version":"0123456789abcdef","description":"이슈를 만든다","risk":"medium",` +
+	actionsJSON = `[{"api_version":"action_type.v1","id":"create_issue","version":"0123456789abcdef","description":"이슈를 만든다","risk":"medium","executor":"guard",` +
 		`"parameters":[{"name":"tracker","type":"enum"},{"name":"container","type":"string","required":true},{"name":"title","type":"string"},{"name":"labels","type":"string_list"}],` +
 		`"submission":{"approvals":1,"approver_roles":["member"],"role_scope":"target_owner","distinct":true,"self_approval":"forbid","bind_sha":"none","expires_in":86400},` +
 		`"revert":{"kind":"action","action":"close_issue"}},` + blockIPJSON + `]`
-	blockIPJSON = `{"api_version":"action_type.v1","id":"block_ip","version":"0123456789abcdef","description":"차단","risk":"high","parameters":[],` +
+	blockIPJSON = `{"api_version":"action_type.v1","id":"block_ip","version":"0123456789abcdef","description":"차단","risk":"high","executor":"guard","parameters":[],` +
 		`"submission":{"approvals":2,"approver_roles":["security-approver"],"role_scope":"global","distinct":true,"self_approval":"forbid","bind_sha":"none","expires_in":1800},` +
 		`"revert":{"kind":"expiry"}}`
 	rulesJSON  = `{"create_issue":{"min_approvals":2},"block_ip":{"min_approvals":2}}`

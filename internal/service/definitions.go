@@ -22,6 +22,9 @@ const (
 	scopeGlobal      = "global"
 	scopeTargetOwner = "target_owner"
 	bindNone         = "none"
+
+	executorGuard     = "guard"     // bot-guard. 승인 문서를 폴더로 받는다
+	executorPublisher = "publisher" // bot-runtime의 게시기. 승인 문서를 API로 읽어 간다
 )
 
 // Submission은 정의에 적힌 승인 조건이다.
@@ -71,6 +74,7 @@ type definition struct {
 	card       signature.ActionDef
 	submission Submission
 	signRules  []string // stages에 sign이 있는 규칙의 ID
+	executor   string
 }
 
 // definitionFile은 action_type.v1 정의다. 아는 최상위 필드를 모두 적어 새 필드가 조용히 무시되지 않게 한다.
@@ -80,6 +84,7 @@ type definitionFile struct {
 	Version     string     `json:"version"`
 	Description string     `json:"description"`
 	Risk        string     `json:"risk"`
+	Executor    string     `json:"executor"`
 	Submission  Submission `json:"submission"`
 	Parameters  []struct {
 		Name string         `json:"name"`
@@ -98,7 +103,6 @@ type definitionFile struct {
 
 	// 승인 조건도 카드의 값도 아니어서 읽지 않는다.
 	OwnerTeam     jsontext.Value `json:"owner_team"`
-	Executor      jsontext.Value `json:"executor"`
 	Target        jsontext.Value `json:"target"`
 	Proposers     jsontext.Value `json:"proposers"`
 	Effect        jsontext.Value `json:"effect"`
@@ -125,7 +129,10 @@ func loadDefinitions(data []byte) ([]definition, error) {
 		if err := f.Submission.check(f.ID, f.Risk); err != nil {
 			return nil, fmt.Errorf("%q의 %w", f.ID, err)
 		}
-		d := definition{submission: f.Submission, card: signature.ActionDef{
+		if f.Executor != executorGuard && f.Executor != executorPublisher {
+			return nil, fmt.Errorf("%q의 executor %q를 모름", f.ID, f.Executor)
+		}
+		d := definition{submission: f.Submission, executor: f.Executor, card: signature.ActionDef{
 			Action: f.ID, Version: f.Version, Description: f.Description, Risk: f.Risk,
 			RevertKind: f.Revert.Kind, RevertAction: f.Revert.Action,
 		}}

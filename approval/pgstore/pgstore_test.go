@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -653,5 +654,118 @@ func TestCommitReplyLost_NotRun(t *testing.T) {
 	}
 	if runs.Load() != 0 {
 		t.Fatalf("Run %d회", runs.Load())
+	}
+}
+
+func openEnvelopes(t *testing.T, dsn string) *Store {
+	t.Helper()
+	s := open(t, dsn)
+	if err := s.PrepareEnvelopes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestEnvelopeContract(t *testing.T) {
+	storetest.RunEnvelopes(t, func(t *testing.T) storetest.EnvelopeStates { return openEnvelopes(t, newDB(t)) })
+}
+
+// 문서를 쓰지 못하면 서명도 남지 않는다. 두 쓰기가 나뉘어 있으면 서명됨인데 읽을 문서가 없는 제안이 생긴다.
+func TestFinishSigned_IsAtomic(t *testing.T) {
+	dsn := newDB(t)
+	s := openEnvelopes(t, dsn)
+	if err := storetest.Join(t, s, storetest.NewContents()).Create(ctx, prop("p1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := s.AddApproval(ctx, "p1", "lead-a", "", t0); err != nil || !claimed {
+		t.Fatalf("선점: %v %v", claimed, err)
+	}
+	exec1(t, dsn, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''disk full''; END';
+CREATE TRIGGER refuse BEFORE INSERT ON approval_envelopes FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	if err := s.FinishSigned(ctx, "p1", []byte("x"), t0); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("쓰기 실패: %v", err)
+	}
+	if st, err := s.Get(ctx, "p1"); err != nil || st.Finished {
+		t.Fatalf("문서 없이 서명이 남음: %+v %v", st, err)
+	}
+}
+
+// 문서를 저장한 뒤 넘기기 전에 프로세스가 죽어도 다른 접속이 같은 문서를 읽는다.
+func TestRestart_EnvelopeStays(t *testing.T) {
+	dsn := newDB(t)
+	s1 := openEnvelopes(t, dsn)
+	if err := storetest.Join(t, s1, storetest.NewContents()).Create(ctx, prop("p1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s1.AddApproval(ctx, "p1", "lead-a", "", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s1.FinishSigned(ctx, "p1", []byte("doc"), t0); err != nil {
+		t.Fatal(err)
+	}
+	s1.Close()
+	if got, err := openEnvelopes(t, dsn).Envelope(ctx, "p1"); err != nil || string(got) != "doc" {
+		t.Fatalf("다시 연 저장소의 문서 %q %v", got, err)
+	}
+}
+
+const envelopeFreeMigrations = 6 // 0007 전
+
+// 0007이 없어도 끈 채로는 시작하고, 켜면 시작하지 않는다.
+func TestPrepareEnvelopes_WithoutTable(t *testing.T) {
+	dsn := emptyDB(t)
+	files, err := filepath.Glob("../../migrations/*.sql")
+	if err != nil || len(files) <= envelopeFreeMigrations {
+		t.Fatalf("파일 %d개 %v", len(files), err)
+	}
+	for _, f := range files[:envelopeFreeMigrations] {
+		apply(t, dsn, filepath.Base(f))
+	}
+	if err := open(t, dsn).PrepareEnvelopes(ctx); err == nil || !strings.Contains(err.Error(), "0007") {
+		t.Fatalf("테이블 없는 DB: %v", err)
+	}
+}
+
+// openAs는 서비스 역할로 접속한 저장소다. 권한은 README의 표에 grants를 더한 것이다.
+func openAs(t *testing.T, dsn, role, grants string) *Store {
+	t.Helper()
+	exec1(t, dsn, fmt.Sprintf(`DO $$ BEGIN CREATE ROLE %[1]s LOGIN PASSWORD 'gate'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+GRANT SELECT, INSERT ON approval_proposals, approval_approvers TO %[1]s;
+GRANT UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)
+    ON approval_proposals TO %[1]s`, role)+grants)
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.User, cfg.ConnConfig.Password = role, "gate"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return &Store{pool: pool}
+}
+
+// README에 적은 권한만으로 문서를 두고 읽고 지운다. 고치는 권한은 필요 없다.
+func TestServiceRole_EnvelopeGrants(t *testing.T) {
+	storetest.RunEnvelopes(t, func(t *testing.T) storetest.EnvelopeStates {
+		s := openAs(t, newDB(t), "gate_envelopes", "; GRANT SELECT, INSERT, DELETE ON approval_envelopes TO gate_envelopes")
+		if err := s.PrepareEnvelopes(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	})
+}
+
+// 권한이 하나라도 모자라면 켜지 않는다. 클릭이 온 뒤에 알면 그 제안은 이미 선점됐다.
+func TestPrepareEnvelopes_MissingGrant(t *testing.T) {
+	for i, grants := range []string{"", "SELECT, INSERT", "SELECT, DELETE", "INSERT, DELETE"} {
+		role := fmt.Sprintf("gate_partial_%d", i)
+		if grants != "" {
+			grants = "; GRANT " + grants + " ON approval_envelopes TO " + role
+		}
+		if err := openAs(t, newDB(t), role, grants).PrepareEnvelopes(ctx); err == nil || !strings.Contains(err.Error(), "권한") {
+			t.Errorf("%q만 있는데 켬: %v", grants, err)
+		}
 	}
 }

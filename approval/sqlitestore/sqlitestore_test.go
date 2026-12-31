@@ -490,3 +490,46 @@ func TestStore_KeepsNoContent(t *testing.T) {
 		}
 	}
 }
+
+func openEnvelopes(t *testing.T, path string) *Store {
+	t.Helper()
+	s := open(t, path)
+	if err := s.PrepareEnvelopes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestEnvelopeContract(t *testing.T) {
+	storetest.RunEnvelopes(t, func(t *testing.T) storetest.EnvelopeStates {
+		return openEnvelopes(t, filepath.Join(t.TempDir(), "a.db"))
+	})
+}
+
+// 문서를 쓰지 못하면 서명도 남지 않는다.
+func TestFinishSigned_IsAtomic(t *testing.T) {
+	s := openEnvelopes(t, filepath.Join(t.TempDir(), "a.db"))
+	if err := storetest.Join(t, s, storetest.NewContents()).Create(ctx, prop("p1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := s.AddApproval(ctx, "p1", "lead-a", "", t0); err != nil || !claimed {
+		t.Fatalf("선점: %v %v", claimed, err)
+	}
+	if _, err := s.db.Exec("CREATE TRIGGER refuse BEFORE INSERT ON envelopes BEGIN SELECT RAISE(ABORT, 'disk full'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishSigned(ctx, "p1", []byte("x"), t0); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("쓰기 실패: %v", err)
+	}
+	if st, err := s.Get(ctx, "p1"); err != nil || st.Finished {
+		t.Fatalf("문서 없이 서명이 남음: %+v %v", st, err)
+	}
+}
+
+// 켜지 않으면 파일에 새 테이블이 생기지 않는다.
+func TestOpen_NoEnvelopeTable(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "a.db"))
+	if _, err := s.Envelope(ctx, "p1"); err == nil || errors.Is(err, approval.ErrNoEnvelope) {
+		t.Fatalf("켜지 않은 저장소가 답함: %v", err)
+	}
+}
