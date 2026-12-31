@@ -145,14 +145,16 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 {"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"0123456789abcdef",
  "target":"ai-workkit/bot-guard","params":{"tracker":"github","container":"ai-workkit/bot-guard","title":"느린 엔드포인트","labels":["p1"]},"attachments":[],
  "reason":"p95 3초","bound_sha":"","requested_by":"bot:ops-board","on_behalf_of":"person:alice",
- "expires_at":1800003600,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+ "expires_at":1800003600,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+ "recorded_at":1800000000}
 ```
 
-- 열두 필드 모두 필수, `null`과 중복 키 거부, 모르는 필드는 무시
+- `recorded_at`을 뺀 열두 필드는 모두 필수, `null`과 중복 키 거부, 모르는 필드는 무시
+- `recorded_at`은 온톨로지가 제안을 기록한 때(Unix 초). `proposed` 사건의 `bot.proposal_recorded_at`에만 씀. 없거나 `null`이면 그 속성만 빼고 접수함. 정수가 아니면 `invalid_proposal`
 - `expires_at`은 Unix 초, 응답 본문 256KiB 이하, 리다이렉트는 따라가지 않음
 - `create_issue`의 `target`은 `params.container`와, `close_issue`의 `target`은 `params.issue`와 같아야 함. 다르면 클릭이 `owner_unknown`으로 거부됨
 - 없는 제안은 404. 다시 시도하지 않음(요청 시간 제한 2초)
-- 요청자 규칙: `bot:`과 `person:` `on_behalf_of`면 그 사람, `bot:`이고 빈 값이면 봇, `person:`이고 빈 값이나 같은 값이면 그 사람. 그 밖은 `invalid_proposal`
+- 요청자 규칙: `bot:`과 `person:` `on_behalf_of`면 그 사람, `bot:`이고 빈 값이면 봇, `person:`이고 빈 값이나 같은 값이면 그 사람. 그 밖은 `invalid_proposal`. 봇인 `requested_by`는 따로 `proposed` 사건의 `bot.requested_by`에 남김
 
 ### 근거
 

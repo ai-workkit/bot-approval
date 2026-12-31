@@ -110,6 +110,52 @@ func TestOneTrace(t *testing.T) {
 	}
 }
 
+func TestProposedOrigin(t *testing.T) {
+	recorded := time.Date(2026, 12, 31, 23, 59, 59, 0, time.FixedZone("KST", 9*3600))
+	cases := map[string]struct {
+		by       string
+		at       time.Time
+		bot, day string
+	}{
+		"봇":           {"bot:ops-board", recorded, "bot:ops-board", "2026-12-31T14:59:59Z"},
+		"기록한 때를 모름":   {"bot:ops-board", time.Time{}, "bot:ops-board", ""},
+		"사람은 남기지 않음":  {"person:alice", recorded, "", "2026-12-31T14:59:59Z"},
+		"출처를 모르는 호출자": {"", time.Time{}, "", ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			if err := f.gate.Propose(ctx, approval.Proposal{
+				ID: "p1", Action: "block_ip", Target: "203.0.113.10", Reason: "rate", RequestedBy: "person:alice", ExpiresAt: t0.Add(time.Hour),
+				TraceParent: parent, ProposedBy: tc.by, RecordedAt: tc.at,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.gate.Approve(ctx, "p1", "lead-a", ""); err != nil {
+				t.Fatal(err)
+			}
+			for i, s := range f.spans.Ended() {
+				a := attrs(s)
+				if got := a["bot.on_behalf_of"].AsString(); got != "person:alice" {
+					t.Errorf("span %d의 bot.on_behalf_of %q", i, got)
+				}
+				bot, day := tc.bot, tc.day
+				if i > 0 { // 접수한 사건에만 남긴다
+					bot, day = "", ""
+				}
+				for key, want := range map[string]string{"bot.requested_by": bot, "bot.proposal_recorded_at": day} {
+					if got, ok := a[key]; ok != (want != "") || got.AsString() != want {
+						t.Errorf("span %d의 %s %q(있음 %v), 기대 %q", i, key, got.AsString(), ok, want)
+					}
+				}
+			}
+			if len(*f.errs) != 0 {
+				t.Fatalf("Errors 호출: %v", *f.errs)
+			}
+		})
+	}
+}
+
 func TestExecutedAttributes(t *testing.T) {
 	f := newFixture(t, nil)
 	f.propose(t, 2)

@@ -70,6 +70,7 @@ func TestProposal_SignsAndReads(t *testing.T) {
 		ID: "prop-0001", Action: "create_issue", Target: "ai-workkit/bot-guard", Reason: "p95 3초",
 		RequestedBy: "person:alice", ExpiresAt: time.Unix(1800003600, 0).UTC(),
 		TraceParent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+		ProposedBy:  "bot:ops-board",
 	}
 	if p != want {
 		t.Fatalf("got %+v", p)
@@ -116,6 +117,31 @@ func TestProposal_RejectsBadResponse(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "secret-marker") {
 				t.Fatalf("오류에 본문이 있음: %v", err)
+			}
+		})
+	}
+}
+
+// recorded_at은 기록에만 써서 없어도 접수한다. 값이 있는데 정수가 아니면 다른 필드처럼 형식 오류다.
+func TestProposal_RecordedAt(t *testing.T) {
+	cases := map[string]struct {
+		field string
+		want  time.Time
+		err   error
+	}{
+		"있음":    {`"recorded_at":1798675200,`, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), nil},
+		"없음":    {"", time.Time{}, nil},
+		"null":  {`"recorded_at":null,`, time.Time{}, nil},
+		"정수 아님": {`"recorded_at":"2026-12-31",`, time.Time{}, approval.ErrInvalidProposal},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, err := client(t, respond(200, "{"+tc.field+good[1:])).Proposal(ctx, "prop-0001")
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("오류: %v", err)
+			}
+			if p.RecordedAt != tc.want {
+				t.Fatalf("기록한 때 %v, 기대 %v", p.RecordedAt, tc.want)
 			}
 		})
 	}

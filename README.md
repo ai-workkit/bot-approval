@@ -308,7 +308,7 @@ gate.Register("block_ip", h)
 
 | 사건(`bot.event`) | 언제 | `bot.approval_status` | 그 밖 |
 |---|---|---|---|
-| `proposed` | `Propose` 성공 | `pending` | `bot.trigger=bot` |
+| `proposed` | `Propose` 성공 | `pending` | `bot.trigger=bot`, `bot.requested_by`, `bot.proposal_recorded_at` |
 | `approval` | 승인 기록(수 모자람, 실행 직전 포함) | `pending` | `bot.approved_by`, `bot.role_at_decision` |
 | `executed` | 선점 뒤 `Check`·`Run` 성공 | `approved` | `bot.approved_by` |
 | `signed` | 선점 뒤 승인 문서 서명 성공(`WithIssuer`) | `approved` | `bot.approved_by` |
@@ -316,6 +316,9 @@ gate.Register("block_ip", h)
 | `rejected` | `Reject` 성공 | `rejected` | `bot.role_at_decision` |
 | `refused` | 게이트 검사 거부 | 만료면 `expired`, 그 밖 `pending` | `bot.category=refused`, `bot.refusal=<코드>` |
 
+- `bot.requested_by`(`bot:<id>`)는 제안한 봇, `bot.proposal_recorded_at`(RFC 3339, UTC)은 온톨로지가 제안을 기록한 때다. `bot-record`의 하루 대사가 온톨로지의 제안 수와 같은 봇, 같은 날로 세는 데 쓴다. 접수한 시각은 기록한 때보다 늦어 자정을 넘을 수 있다
+- 제안자가 사람이면 `bot.requested_by`를 남기지 않는다. 사람은 전처럼 `bot.on_behalf_of`에만 있다. 온톨로지가 `recorded_at`을 주지 않으면 `bot.proposal_recorded_at`만 빠지고 접수는 된다
+- 두 값은 기록에만 쓴다. 자기 승인 검사, 접수한 제안의 내용 해시, 카드, 승인 문서에는 들어가지 않는다
 - 정책 승인의 사건은 `bot.trigger=bot`이고 `bot.approved_by`가 `policy:`로 시작한다
 - `bot.role_at_decision`은 `Handler.Roles`가 확인한 역할이다. `Approvers`만 쓰는 핸들러의 사건에는 없다
 - 없는 제안에 대한 클릭은 붙일 trace가 없어 기록하지 않는다
