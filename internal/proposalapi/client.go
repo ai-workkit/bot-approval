@@ -1,4 +1,4 @@
-// Package proposalapi는 온톨로지 API에서 제안 내용과 이슈를 읽고 승인자의 역할을 확인한다. 응답 형식은 docs/gate-api.md에 적는다.
+// Package proposalapi는 온톨로지 API에서 제안 내용과 이슈를 읽고 승인자의 역할을 확인하고 결정을 보낸다. 응답 형식은 docs/gate-api.md에 적는다.
 package proposalapi
 
 import (
@@ -27,6 +27,7 @@ const (
 
 	defaultTimeout = 2 * time.Second
 	maxBodyBytes   = 256 << 10
+	maxErrorBytes  = 4 << 10
 )
 
 // Config는 클라이언트 설정이다.
@@ -130,7 +131,28 @@ func (c *Client) get(ctx context.Context, path string, missing, malformed error,
 	return c.send(ctx, http.MethodGet, path, nil, missing, malformed, out)
 }
 
-// send는 요청 하나를 서명해 보내고 200 응답을 out에 읽는다.
+// statusError는 200이 아닌 응답이다. code는 오류 본문의 코드이고 본문의 형식이 다르면 빈 값이다.
+type statusError struct {
+	status int
+	code   string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("온톨로지 API 응답 상태 %d", e.status)
+}
+
+func newStatusError(res *http.Response) error {
+	var out struct {
+		Code string `json:"code"`
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxErrorBytes))
+	if err != nil || json.Unmarshal(body, &out) != nil {
+		out.Code = "" // 상태만으로 판단한다
+	}
+	return &statusError{status: res.StatusCode, code: out.Code}
+}
+
+// send는 요청 하나를 서명해 보내고 200 응답을 out에 읽는다. missing이 nil이면 404도 statusError다.
 func (c *Client) send(ctx context.Context, method, path string, sent []byte, missing, malformed error, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(sent))
 	if err != nil {
@@ -145,12 +167,12 @@ func (c *Client) send(ctx context.Context, method, path string, sent []byte, mis
 		return err
 	}
 	defer res.Body.Close() //nolint:errcheck // 읽기만 한 본문
-	switch res.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
+	switch {
+	case res.StatusCode == http.StatusOK:
+	case res.StatusCode == http.StatusNotFound && missing != nil:
 		return missing
 	default:
-		return fmt.Errorf("온톨로지 API 응답 상태 %d", res.StatusCode)
+		return newStatusError(res)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxBodyBytes+1))
 	if err != nil {

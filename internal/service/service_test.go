@@ -61,6 +61,14 @@ func (s *source) set(err error) {
 type faultStore struct {
 	approval.StateStore
 	get, add, finish error
+	finishDecision   error
+}
+
+func (f *faultStore) FinishDecision(ctx context.Context, id string, seq int, refusal string) error {
+	if f.finishDecision != nil {
+		return f.finishDecision
+	}
+	return f.StateStore.FinishDecision(ctx, id, seq, refusal)
 }
 
 func (f *faultStore) Get(ctx context.Context, id string) (approval.State, error) {
@@ -289,6 +297,12 @@ func (f *fixture) cardOf(id string) string {
 		f.t.Fatal(err)
 	}
 	return out.CardSHA256 + ":" + id
+}
+
+// repeatCard는 이미 접수한 제안의 버튼 값을 다시 읽는다.
+func (f *fixture) repeatCard(id string) string {
+	f.t.Helper()
+	return f.state(id).CardSHA256 + ":" + id
 }
 
 func click(t *testing.T, user, action, value string) string {

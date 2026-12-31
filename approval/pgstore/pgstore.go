@@ -28,7 +28,7 @@ func Open(ctx context.Context, connString string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := pool.Exec(ctx, "SELECT p.card_sha256, p.content_sha256, a.role_at_decision FROM approval_proposals p, approval_approvers a LIMIT 0"); err != nil {
+	if _, err := pool.Exec(ctx, "SELECT p.card_sha256, p.content_sha256, p.decisions_done, a.role_at_decision FROM approval_proposals p, approval_approvers a LIMIT 0"); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("제안 표를 읽을 수 없음(연결과 migrations 적용 확인): %w", err)
 	}
@@ -73,13 +73,16 @@ VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
 // Get은 한 문장으로 읽어 승인 상태와 승인자 목록이 같은 시점의 값이 되게 한다.
 func (s *Store) Get(ctx context.Context, id string) (approval.State, error) {
 	var st approval.State
-	var expires int64
+	var expires, rejectedAt, claimedAt, finishedAt, failedAt int64
+	var approvedAt []int64
 	err := s.pool.QueryRow(ctx, `SELECT id, expires_at, required, card_sha256, content_sha256,
-rejected_by, rejected_at <> 0, claimed_at <> 0, finished_at <> 0, run_err,
+rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done,
 ARRAY(SELECT approver FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq),
-ARRAY(SELECT role_at_decision FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq)
+ARRAY(SELECT role_at_decision FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq),
+ARRAY(SELECT approved_at FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq)
 FROM approval_proposals p WHERE id=$1`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA256, &st.ContentSHA256,
-		&st.RejectedBy, &st.Rejected, &st.Claimed, &st.Finished, &st.RunErr, &st.Approvers, &st.Roles)
+		&st.RejectedBy, &st.RejectedRole, &rejectedAt, &claimedAt, &finishedAt, &st.RunErr, &failedAt, &st.DecisionsDone,
+		&st.Approvers, &st.Roles, &approvedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return approval.State{}, approval.ErrUnknownProposal
 	}
@@ -87,7 +90,20 @@ FROM approval_proposals p WHERE id=$1`, id).Scan(&st.ID, &expires, &st.Required,
 		return approval.State{}, err
 	}
 	st.ExpiresAt = time.Unix(0, expires).UTC()
+	st.Rejected, st.Claimed, st.Finished = rejectedAt != 0, claimedAt != 0, finishedAt != 0
+	st.RejectedAt, st.FinishedAt, st.DeliveryFailedAt = happened(rejectedAt), happened(finishedAt), happened(failedAt)
+	for _, at := range approvedAt {
+		st.ApprovedAt = append(st.ApprovedAt, happened(at))
+	}
 	return st, nil
+}
+
+// happened는 저장한 시각이다. 0은 일어나지 않은 일이라 제로값이다.
+func happened(nano int64) time.Time {
+	if nano == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, nano).UTC()
 }
 
 func (s *Store) AddApproval(ctx context.Context, id, approver, role string, at time.Time) (int, bool, error) {
@@ -130,7 +146,7 @@ VALUES ($1,$2,$3,$4,$5) ON CONFLICT (proposal_id, approver) DO NOTHING`, id, app
 	return approvals, claim, nil
 }
 
-func (s *Store) Reject(ctx context.Context, id, approver string, at time.Time) error {
+func (s *Store) Reject(ctx context.Context, id, approver, role string, at time.Time) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		_, claimed, rejected, err := lock(ctx, tx, id)
 		switch {
@@ -141,8 +157,8 @@ func (s *Store) Reject(ctx context.Context, id, approver string, at time.Time) e
 		case rejected:
 			return nil
 		}
-		_, err = tx.Exec(ctx, "UPDATE approval_proposals SET rejected_by=$2, rejected_at=$3 WHERE id=$1",
-			id, approver, at.UnixNano())
+		_, err = tx.Exec(ctx, "UPDATE approval_proposals SET rejected_by=$2, rejected_role=$3, rejected_at=$4 WHERE id=$1",
+			id, approver, role, at.UnixNano())
 		return err
 	})
 }
@@ -167,4 +183,39 @@ func (s *Store) Finish(ctx context.Context, id string, runErr error, at time.Tim
 		return err
 	}
 	return fmt.Errorf("선점 전이거나 이미 결과가 있음: %s", id)
+}
+
+func (s *Store) FailDelivery(ctx context.Context, id string, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE approval_proposals SET delivery_failed_at=$2
+WHERE id=$1 AND finished_at<>0 AND run_err='' AND delivery_failed_at=0`, id, at.UnixNano())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	return fmt.Errorf("서명 전이거나 이미 전달 실패를 적음: %s", id)
+}
+
+// 선점한 제안의 승인 수는 required와 같아 승인자를 세지 않는다. 끝난 제안이 쌓여도 한 번 훑는 데 그친다.
+func (s *Store) UnsentDecisions(ctx context.Context, after string, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM approval_proposals p
+WHERE id > $1 AND decisions_done < (rejected_at<>0)::int + (finished_at<>0)::int + (delivery_failed_at<>0)::int
+    + CASE WHEN claimed_at<>0 THEN required ELSE (SELECT count(*) FROM approval_approvers WHERE proposal_id = p.id) END
+ORDER BY id LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// FinishDecision은 바로 앞까지 보낸 제안만 고친다. 같은 결정을 보낸 프로세스가 둘이어도 한 번만 센다.
+func (s *Store) FinishDecision(ctx context.Context, id string, seq int, refusal string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE approval_proposals
+SET decisions_done=$2, decision_refusal=CASE WHEN $3='' THEN decision_refusal ELSE $3 END
+WHERE id=$1 AND decisions_done=$2-1`, id, seq, refusal)
+	return err
 }

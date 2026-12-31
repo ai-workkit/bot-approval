@@ -132,9 +132,10 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 		return err
 	}
 
+	sender := service.NewDecisionSender(states, source, log)
 	handler, err := service.New(service.Deps{
 		States: states, Source: source, Issues: source, Roles: source, Signer: signer, Files: files, Recorder: recorder,
-		AppID: cfg.SlackAppID, CallerKeys: secrets.CallerKeys, Delivery: delivery, Log: log,
+		AppID: cfg.SlackAppID, CallerKeys: secrets.CallerKeys, Delivery: delivery, Log: log, Decided: sender.Wake,
 	})
 	if err != nil {
 		return configError{err}
@@ -142,6 +143,14 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return err
+	}
+	if cfg.SendDecisions {
+		sending, stop := context.WithCancel(context.Background())
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); sender.Run(sending) }()
+		defer func() { stop(); <-stopped }() // 저장소를 닫기 전에 멈춘다. 남은 결정은 다음 시작이 이어 보낸다
+	} else {
+		log.Warn("결정을 온톨로지에 보내지 않음. DB에 남고, 켜면 밀린 것부터 보냄", "key", "APPROVAL_SEND_DECISIONS")
 	}
 	srv := &http.Server{
 		Handler:           handler,

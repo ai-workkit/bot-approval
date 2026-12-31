@@ -57,6 +57,10 @@ func TestStoreContract(t *testing.T) {
 	})
 }
 
+func TestDecisionContract(t *testing.T) {
+	storetest.RunDecisions(t, func(t *testing.T) approval.StateStore { return open(t, newDB(t)) })
+}
+
 func prop(id string, required int) approval.Proposal {
 	return approval.Proposal{
 		ID: id, Action: "block_ip", Target: "203.0.113.10", Reason: "rate", RequestedBy: "dev",
@@ -277,7 +281,7 @@ func TestOverlap_RejectWaitsForClaim(t *testing.T) {
 	var err1, err2 error
 	overlap(t, dsn,
 		func() { _, _, err1 = s.AddApproval(ctx, "p1", "lead-a", "", t0) },
-		func() { err2 = s.Reject(ctx, "p1", "lead-b", t0) })
+		func() { err2 = s.Reject(ctx, "p1", "lead-b", "", t0) })
 	if err1 != nil || !errors.Is(err2, approval.ErrAlreadyExecuted) {
 		t.Fatalf("승인 %v, 겹친 거절 %v", err1, err2)
 	}
@@ -406,7 +410,7 @@ func TestMigrations_OldRowIsRefused(t *testing.T) {
 (id, action, target, reason, requested_by, bound_sha, expires_at, required, trace_parent, created_at)
 VALUES ('old', '%s', '%s', '%s', '%s', '%s', %d, 1, '%s', 1)`,
 		old.Action, old.Target, old.Reason, old.RequestedBy, old.BoundSHA, old.ExpiresAt.UnixNano(), old.TraceParent))
-	apply(t, dsn, "0003_approval_content_hash.sql", "0005_approval_role.sql")
+	apply(t, dsn, "0003_approval_content_hash.sql", "0005_approval_role.sql", "0006_approval_decisions.sql")
 
 	s := open(t, dsn)
 	c := storetest.NewContents()
@@ -442,6 +446,42 @@ func TestOpen_WithoutRoleColumn(t *testing.T) {
 	}
 }
 
+// 0006이 빠진 DB에서는 시작하지 않는다. 보낸 결정을 세지 못한 채 승인을 받지 않는다.
+func TestOpen_WithoutDecisionColumns(t *testing.T) {
+	dsn := emptyDB(t)
+	apply(t, dsn, "0001_approval_proposals.sql", "0002_approval_card.sql", "0003_approval_content_hash.sql", "0004_drop_proposal_content.sql", "0005_approval_role.sql")
+	s, err := Open(ctx, dsn)
+	if err == nil {
+		s.Close()
+		t.Fatal("decisions_done 열 없는 DB를 받음")
+	}
+	if !strings.Contains(err.Error(), "migrations") {
+		t.Fatalf("오류 %v", err)
+	}
+}
+
+// README에 적은 서비스 역할의 권한만으로 저장소의 모든 동작이 된다.
+func TestServiceRole_DocumentedGrants(t *testing.T) {
+	storetest.RunDecisions(t, func(t *testing.T) approval.StateStore {
+		dsn := newDB(t)
+		exec1(t, dsn, `DO $$ BEGIN CREATE ROLE gate_test LOGIN PASSWORD 'gate'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+GRANT SELECT, INSERT ON approval_proposals, approval_approvers TO gate_test;
+GRANT UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)
+    ON approval_proposals TO gate_test`)
+		cfg, err := pgxpool.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConnConfig.User, cfg.ConnConfig.Password = "gate_test", "gate"
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		return &Store{pool: pool}
+	})
+}
+
 // query는 글자 한 열짜리 질의의 결과를 모은다.
 func query(t *testing.T, dsn, sql string) []string {
 	t.Helper()
@@ -466,8 +506,9 @@ func TestSchema_StateColumnsOnly(t *testing.T) {
 WHERE table_name = 'approval_proposals'`)
 	slices.Sort(got)
 	want := []string{
-		"card_sha256", "claimed_at", "content_sha256", "created_at", "expires_at", "finished_at",
-		"id", "rejected_at", "rejected_by", "required", "run_err",
+		"card_sha256", "claimed_at", "content_sha256", "created_at", "decision_refusal", "decisions_done",
+		"delivery_failed_at", "expires_at", "finished_at",
+		"id", "rejected_at", "rejected_by", "rejected_role", "required", "run_err",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("열 %v", got)

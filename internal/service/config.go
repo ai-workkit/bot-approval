@@ -53,6 +53,7 @@ type Config struct {
 	ProposalAPIRoots *x509.CertPool // nil이면 시스템 인증서
 	OutboxDir        string
 	OTLPTracesURL    string
+	SendDecisions    bool
 
 	databaseURL, seed, callerKeys, proposalKey secretRef
 }
@@ -74,6 +75,7 @@ var knownKeys = []string{
 	"APPROVAL_CALLER_KEYS_FILE", "APPROVAL_CALLER_KEYS_ENV",
 	"APPROVAL_PROPOSAL_API_URL", "APPROVAL_PROPOSAL_API_KEY_FILE", "APPROVAL_PROPOSAL_API_KEY_ENV",
 	"APPROVAL_PROPOSAL_API_CA_FILE", "APPROVAL_OUTBOX_DIR", "APPROVAL_OTLP_TRACES_URL",
+	"APPROVAL_SEND_DECISIONS",
 }
 
 // LoadConfig는 환경 변수를 읽고 검사한다. 빈 값은 없는 것으로 본다. 틀린 값은 모두 모아 돌려준다.
@@ -128,6 +130,13 @@ func LoadConfig() (Config, error) {
 	case "":
 	default:
 		fail("APPROVAL_STORE는 sqlite나 postgres여야 함")
+	}
+	switch os.Getenv("APPROVAL_SEND_DECISIONS") {
+	case "", "false":
+	case "true":
+		c.SendDecisions = true
+	default:
+		fail("APPROVAL_SEND_DECISIONS는 true나 false여야 함")
 	}
 	if c.Listen != "" {
 		host, port, err := net.SplitHostPort(c.Listen)

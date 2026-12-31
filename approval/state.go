@@ -30,16 +30,31 @@ type State struct {
 	Claimed    bool
 	Finished   bool
 	RunErr     string
+
+	// 아래는 Decisions와 보내는 쪽이 쓴다. 일어나지 않은 일의 시각은 제로값이다.
+	ApprovedAt       []time.Time // Approvers와 같은 순서
+	RejectedRole     string
+	RejectedAt       time.Time
+	FinishedAt       time.Time
+	DeliveryFailedAt time.Time
+	DecisionsDone    int // 온톨로지가 기록했거나 받지 않겠다고 답한 결정의 수
 }
 
 // StateStore는 상태만 보관한다. Create는 State의 앞 다섯 필드만 저장한다.
-// 나머지 네 메서드의 규약은 Store와 같다.
+// Create, Get, AddApproval, Reject, Finish의 규약은 Store와 같다.
 type StateStore interface {
 	Create(ctx context.Context, s State) error
 	Get(ctx context.Context, id string) (State, error)
 	AddApproval(ctx context.Context, id, approver, role string, at time.Time) (approvals int, claimed bool, err error)
-	Reject(ctx context.Context, id, approver string, at time.Time) error
+	Reject(ctx context.Context, id, approver, role string, at time.Time) error
 	Finish(ctx context.Context, id string, runErr error, at time.Time) error
+	// FailDelivery는 서명한 승인 문서를 실행기 쪽으로 넘기지 못했다고 적는다. 서명을 마친 제안에 한 번만 적을 수 있다.
+	FailDelivery(ctx context.Context, id string, at time.Time) error
+	// UnsentDecisions는 보내기를 끝내지 않은 결정이 있는 제안의 ID를 after 다음부터 순서대로 limit개까지 돌려준다.
+	UnsentDecisions(ctx context.Context, after string, limit int) ([]string, error)
+	// FinishDecision은 제안의 seq번째 결정을 보냈다고 적는다. refusal은 온톨로지가 받지 않았을 때의 이유다.
+	// 앞의 결정이 남았거나 이미 적었으면 아무것도 바꾸지 않는다.
+	FinishDecision(ctx context.Context, id string, seq int, refusal string) error
 }
 
 // ProposalSource는 제안 내용의 원본이다. Required, ExpiresAt, CardSHA256은 쓰이지 않는다.

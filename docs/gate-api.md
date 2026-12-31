@@ -8,7 +8,7 @@
 | `runtime` | `POST /v1/interactions` | 승인·거절 버튼 전달 |
 | 없음(인증 없음) | `GET /healthz`, `GET /readyz` | 살아 있는지, 저장소를 읽는지 |
 
-`approval-gate`가 부르는 것(호출자 `approval`): 온톨로지의 제안 API `GET /v1/proposals/<ID>`, 이슈 조회 API `GET /v1/issues/<Issue 객체 ID>`.
+`approval-gate`가 부르는 것(호출자 `approval`): 온톨로지의 제안 API `GET /v1/proposals/<ID>`, 이슈 조회 API `GET /v1/issues/<Issue 객체 ID>`, 역할 확인 API `POST /v1/authz/role-check`, 결정 기록 API `POST /v1/proposals/<ID>/decisions`.
 
 ## 요청 서명
 
@@ -90,9 +90,11 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 409 | | `proposal_changed` | 원본 내용이 접수 때와 다름 |
 | 503 | | `proposal_unavailable`, `role_unavailable`, `store_unavailable` | 판단하지 못함. 다시 누르면 됨. 커밋 응답만 잃은 경우의 다음 클릭은 `already_executed`이고 새 제안이 필요함 |
 
+- 온톨로지가 거절, 실패, 실행을 기록한 제안은 원본이 404를 돌려주므로 그 뒤의 클릭은 `refused`가 아니라 503 `proposal_unavailable`
+
 ## 제안 API 응답 형식
 
-`approval-gate`가 `ontology` 쪽에 요청하는 형식. 온톨로지 API가 아직 없어 이 저장소의 제안이다.
+`approval-gate`가 `ontology` 쪽에 요청하는 형식. 온톨로지의 `GET /v1/proposals/{id}`가 이 절을 따른다.
 
 ```json
 {"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"0123456789abcdef",
@@ -145,6 +147,29 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 - 200이고 `allowed`가 거짓, `role`이 빈 글자면 `not_allowed`
 - 그 밖은 모두 `role_unavailable`: 무응답, 200이 아닌 상태(404 포함), 빠진 필드, `null`, 중복 키, 두 필드가 어긋난 응답
 - 다시 시도하지 않음(요청 시간 제한 2초, 본문 256KiB 이하, 리다이렉트는 따라가지 않음). 답을 캐시하지 않음
+
+## 결정 기록 API
+
+`APPROVAL_SEND_DECISIONS=true`일 때 결정 하나마다 한 번 보낸다. 주소와 키는 제안 API와 같다. 형식의 원본은 `ai-workkit/ontology`의 `api/openapi.yaml`이고 규칙은 그 저장소의 `docs/design/proposals.md` 「승인 기록」이다.
+
+`POST /v1/proposals/prop-0001/decisions`
+
+```json
+{"kind":"approval","actor":"person:alice","role":"member","at":1800000000}
+```
+
+| `kind` | 때 | 함께 보내는 값 |
+|---|---|---|
+| `approval` | 승인을 기록함 | `actor`, `role`. 정책 승인이면 `actor`(`policy:<액션>@<버전>`)만 |
+| `rejected` | 거절을 기록함 | `actor`, `role` |
+| `signed` | 승인 문서에 서명함 | 없음 |
+| `failed` | 서명이나 전달에 실패함 | `refusal`(`sign_failed`, `delivery_failed`) |
+
+- `at`은 DB에 결정을 적은 시각(Unix 초). 다시 보내도 같은 값
+- 200이고 본문에 `status`가 있어야 기록한 것으로 봄
+- 다시 보내지 않는 답: 400 `bad_request`, 404 `unknown_proposal`, 409 `proposal_closed`, 413 `too_large`. 상태와 코드가 모두 맞아야 함. 이 API가 없는 판의 온톨로지나 프록시의 404로 결정을 버리지 않으려는 것
+- 그 밖은 다시 보냄(요청 시간 제한 2초, 리다이렉트는 따라가지 않음)
+- 거부한 클릭, 접수, 만료는 보내지 않음
 
 ## 승인 문서 전달
 
