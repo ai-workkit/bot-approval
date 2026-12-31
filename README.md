@@ -30,6 +30,7 @@
 
 ## 아직 없는 것
 
+- 게시기가 실행하는 액션의 승인 문서를 읽어 가는 `bot-runtime` 워크플로(ai-workkit/bot-runtime#29)
 - 정책 승인 직전에 규칙과 지금 커밋을 확인하는 `PolicyChecker` 구현(#13, #15). 없어서 `post_review_comment`를 켤 수 없음
 - Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
 - 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
@@ -44,6 +45,7 @@
 게이트는 `approval.Store`를 쓴다.
 
 - DB에는 승인 상태와 1회 실행 표시만 둔다. 제안 내용(`action`, `target`, `reason`, 요청자, `bound_sha`, `trace_parent`)의 원본은 온톨로지 제안 기록이다
+- 예외는 게시기가 실행하는 액션의 승인 문서다. 읽어 갈 때까지 따로 두고 기한이 지나면 지운다. 아래 「게시기가 읽는 승인 문서」
 - 구현: 메모리(`approval.NewMemStore`, 제안을 통째로 담고 단위 시험에만 씀), 상태 저장소(`approval.StateStore`)인 SQLite(`approval/sqlitestore`)와 Postgres(`approval/pgstore`)
 - 상태 저장소는 `approval.NewJoinedStore`로 제안 원본(`approval.ProposalSource`)과 묶어 게이트에 넣는다. 원본을 읽는 HTTP 구현은 `approval-gate`가 쓴다(`internal/proposalapi`)
 - 상태에 담는 값: 제안 ID, 필요한 승인 수, 기한, 카드 해시, 내용 해시, 승인자, 거절, 선점, 실행 결과, 전달 실패, 온톨로지에 보낸 결정의 수. 승인 수·기한·카드 해시는 접수 때 값을 쓴다
@@ -66,7 +68,7 @@ gate := approval.New(store, nil)
 Postgres는 여러 프로세스가 같은 상태를 쓸 때 고른다.
 
 - 표는 `migrations/`의 SQL을 마이그레이션 역할로 번호순으로 먼저 적용한다. 서비스는 DDL을 실행하지 않고, 표나 열(`0002_approval_card.sql`, `0003_approval_content_hash.sql`, `0005_approval_role.sql`, `0006_approval_decisions.sql`)이 없으면 `Open`이 실패한다
-- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다. `0005_approval_role.sql`은 승인자가 클릭할 때 가졌던 역할(`role_at_decision`) 열을, `0006_approval_decisions.sql`은 결정을 온톨로지에 보내는 데 필요한 열을 더한다
+- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다. `0005_approval_role.sql`은 승인자가 클릭할 때 가졌던 역할(`role_at_decision`) 열을, `0006_approval_decisions.sql`은 결정을 온톨로지에 보내는 데 필요한 열을 더한다. `0007_approval_envelopes.sql`은 게시기가 읽을 승인 문서의 테이블을 만든다. 이 테이블은 `APPROVAL_ENVELOPE_API=true`일 때만 있어야 한다
 - 열이나 표를 지우는 파일은 첫 SQL 앞에 `-- bot-migrate: contract after=<번호>`를 적는다. 없으면 배포 도구 `bot-migrate`가 적용을 거부한다([마이그레이션 계약](https://github.com/ai-workkit/bot-deploy/blob/main/docs/design/tasks/dp-migrate.md))
 - 서비스 역할에 필요한 권한
 
@@ -74,6 +76,7 @@ Postgres는 여러 프로세스가 같은 상태를 쓸 때 고른다.
 |---|---|
 | `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)` |
 | `approval_approvers` | `SELECT`, `INSERT` |
+| `approval_envelopes` | `SELECT`, `INSERT`, `DELETE`. `APPROVAL_ENVELOPE_API=true`일 때만 필요 |
 
 - 같은 제안의 승인·거절은 제안 행 잠금(`FOR UPDATE`, read committed 고정)으로 줄 세운다
 - 커밋이 오류로 끝나면 선점이 남았는지 알 수 없어 실행하지 않는다
@@ -93,7 +96,7 @@ gate := approval.New(store, nil)
 
 ## approval-gate 실행
 
-`cmd/approval-gate`가 게이트, 저장소, 카드, 서명을 조립해 띄운다. 제안 접수와 버튼 전달을 HTTP로 받고, 승인 수가 찬 제안의 승인 문서를 폴더에 쓴다. HTTP 인터페이스와 요청 서명은 [docs/gate-api.md](docs/gate-api.md).
+`cmd/approval-gate`가 게이트, 저장소, 카드, 서명을 조립해 띄운다. 제안 접수와 버튼 전달을 HTTP로 받고, 승인 수가 찬 제안의 승인 문서를 `bot-guard`가 읽을 폴더에 쓴다. 게시기가 실행하는 액션의 문서는 폴더 대신 API로 내준다. HTTP 인터페이스와 요청 서명은 [docs/gate-api.md](docs/gate-api.md).
 
 ```sh
 go build -ldflags "-X main.version=v0.1.0" ./cmd/approval-gate
@@ -122,6 +125,7 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | `APPROVAL_OUTBOX_DIR` | 예 | 있는 폴더. 다른 사용자(other) 권한 없음 |
 | `APPROVAL_OTLP_TRACES_URL` | 예 | traces 경로까지 적은 주소 |
 | `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`(기본). 결정을 온톨로지에 보냄. 아래 「결정 보내기」 |
+| `APPROVAL_ENVELOPE_API` | 아니오 | `true`, `false`(기본). 게시기가 실행하는 액션의 승인 문서를 저장하고 API로 내줌. 아래 「게시기가 읽는 승인 문서」 |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름이고 `APPROVAL_`로 시작하지 않는다
 - `_FILE`은 소유자만 읽는 일반 파일(0600)이어야 한다
@@ -193,6 +197,18 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 켜지 않으면 보내지 않고 시작할 때 한 번 알린다. 결정은 DB에 남으므로 나중에 켜면 밀린 것부터 보낸다. 온톨로지에 없는 옛 제안은 `unknown_proposal`, 역할 열이 생기기 전의 결정은 `bad_request`로 한 번 남고 끝난다
 - 서명한 문서를 넘기지 못한 제안은 `signed` 뒤에 `failed`(`delivery_failed`)를 보낸다
 - 선점한 뒤 결과를 적지 못한 제안(그 사이에 죽음, DB 오류)은 서명했는지 알 수 없어 승인까지만 보낸다. 온톨로지에서는 실행 결과가 오거나 기한이 지날 때까지 `pending`이다
+
+### 게시기가 읽는 승인 문서
+
+정의의 `executor`가 `publisher`인 액션(지금은 `post_review_comment`)은 `bot-guard`가 아니라 `bot-runtime`의 게시기가 실행한다. `APPROVAL_ENVELOPE_API=true`면 이 액션의 승인 문서를 저장하고 `GET /v1/approvals/<제안 ID>/envelope`로 내준다. 호출자는 `runtime`뿐이고 형식은 [docs/gate-api.md](docs/gate-api.md).
+
+- 서명 결과와 승인 문서를 한 트랜잭션에 저장한다. 저장한 뒤 넘기기 전에 프로세스가 죽어도 다시 읽는다. 저장하지 못하면 `sign_failed`이고 새 제안이 필요하다
+- 이 액션의 문서는 `APPROVAL_OUTBOX_DIR`에 쓰지 않는다. `executor`가 `guard`인 액션의 문서는 저장하지 않으므로 이 API로 나가지 않는다
+- 내줄 때 서명, 기한, 제안 ID, 지금 정의의 `executor`를 다시 본다
+- 보관 기간은 제안 기한에 1분을 더한 때까지다. 시작할 때와 1분마다 지운다. API는 기한이 지나면 바로 `expired`로 답한다. 승인 상태와 1회 실행 표시는 남는다
+- 켜지 않으면 `executor`가 `publisher`인 액션을 규칙 파일에 적었을 때 시작하지 않는다
+- 켜기 전에 `0007_approval_envelopes.sql`을 적용하고 위 표의 권한을 준다. 하나라도 빠지면 시작하지 않는다
+- 끄면 지우는 일도 멈춘다. 끈 뒤에는 마이그레이션 역할로 `DELETE FROM approval_envelopes`를 실행한다
 
 ### 이슈 대상의 소유 팀
 

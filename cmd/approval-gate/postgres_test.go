@@ -3,12 +3,16 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ai-workkit/bot-approval/internal/pgtest"
 	"github.com/ai-workkit/bot-approval/internal/service"
@@ -84,4 +88,35 @@ func TestPostgres_ProposeApproveSign(t *testing.T) {
 	if !slices.Contains(h.decided(3), "signed") || approvals != 2 {
 		t.Fatalf("결정 %v\n%s\n%s", h.decided(3), a.log, b.log)
 	}
+}
+
+// 켜면 시작할 때 기한이 지난 문서를 지운다. 살아 있는 제안의 문서는 남긴다.
+func TestPostgres_SweepsExpiredEnvelopes(t *testing.T) {
+	h := newHarness(t)
+	delete(h.env, "APPROVAL_SQLITE_PATH")
+	dsn := pgtest.NewDB(t)
+	maps.Copy(h.env, map[string]string{
+		"APPROVAL_STORE": "postgres", "APPROVAL_ENVELOPE_API": "true",
+		"APPROVAL_DATABASE_URL_ENV": "TEST_DATABASE_URL", "TEST_DATABASE_URL": dsn,
+	})
+	for id, expires := range map[string]time.Time{"old": time.Now().Add(-time.Hour), "live": time.Now().Add(time.Hour)} {
+		pgtest.Exec(t, dsn, fmt.Sprintf(`INSERT INTO approval_proposals (id, expires_at, required, created_at, card_sha256, content_sha256)
+VALUES ('%[1]s', %[2]d, 1, 1, '', ''); INSERT INTO approval_envelopes VALUES ('%[1]s', '%[1]s')`, id, expires.UnixNano()))
+	}
+	p := h.start(h.env)
+	conn, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background()) //nolint:errcheck // 테스트 보조
+	var left string
+	for deadline := time.Now().Add(20 * time.Second); left != "live"; time.Sleep(20 * time.Millisecond) {
+		if err := conn.QueryRow(t.Context(), "SELECT string_agg(proposal_id, ' ' ORDER BY proposal_id) FROM approval_envelopes").Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("남은 문서 %q\n%s", left, p.log)
+		}
+	}
+	p.stop()
 }

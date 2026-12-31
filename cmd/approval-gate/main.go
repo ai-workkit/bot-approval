@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -55,7 +56,13 @@ func main() {
 	os.Exit(exitFailure)
 }
 
-func openStore(ctx context.Context, cfg service.Config, dsn string) (approval.StateStore, func() error, error) {
+// stateStore는 승인 상태와, 켰을 때 게시기가 읽어 갈 승인 문서를 함께 두는 저장소다.
+type stateStore interface {
+	approval.StateStore
+	approval.EnvelopeStore
+}
+
+func openStore(ctx context.Context, cfg service.Config, dsn string) (stateStore, func() error, error) {
 	if cfg.Store == service.StorePostgres {
 		s, err := pgstore.Open(ctx, dsn)
 		if err != nil {
@@ -107,6 +114,13 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, closeStore()) }()
+	var envelopes approval.EnvelopeStore
+	if cfg.EnvelopeAPI {
+		if err := states.PrepareEnvelopes(ctx); err != nil {
+			return err
+		}
+		envelopes = states
+	}
 	delivery, err := service.NewDirDelivery(cfg.OutboxDir)
 	if err != nil {
 		return err
@@ -135,7 +149,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	sender := service.NewDecisionSender(states, source, log)
 	handler, err := service.New(service.Deps{
 		States: states, Source: source, Issues: source, Roles: source, Signer: signer, Files: files, Recorder: recorder,
-		AppID: cfg.SlackAppID, CallerKeys: secrets.CallerKeys, Delivery: delivery, Log: log, Decided: sender.Wake,
+		AppID: cfg.SlackAppID, CallerKeys: secrets.CallerKeys, Delivery: delivery, Envelopes: envelopes, Log: log, Decided: sender.Wake,
 	})
 	if err != nil {
 		return configError{err}
@@ -144,11 +158,15 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	// 뒤에서 도는 일은 저장소를 닫기 전에 멈춘다. 남은 일은 다음 시작이 이어서 한다.
+	background, stop := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	defer func() { stop(); running.Wait() }()
+	if cfg.EnvelopeAPI {
+		running.Go(func() { service.SweepEnvelopes(background, states, log) })
+	}
 	if cfg.SendDecisions {
-		sending, stop := context.WithCancel(context.Background())
-		stopped := make(chan struct{})
-		go func() { defer close(stopped); sender.Run(sending) }()
-		defer func() { stop(); <-stopped }() // 저장소를 닫기 전에 멈춘다. 남은 결정은 다음 시작이 이어 보낸다
+		running.Go(func() { sender.Run(background) })
 	} else {
 		log.Warn("결정을 온톨로지에 보내지 않음. DB에 남고, 켜면 밀린 것부터 보냄", "key", "APPROVAL_SEND_DECISIONS")
 	}

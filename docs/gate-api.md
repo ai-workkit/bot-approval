@@ -6,6 +6,7 @@
 |---|---|---|
 | `ontology` | `POST /v1/proposals` | 제안 접수 |
 | `runtime` | `POST /v1/interactions` | 승인·거절 버튼 전달 |
+| `runtime` | `GET /v1/approvals/<제안 ID>/envelope` | 게시기가 실행하는 액션의 승인 문서 읽기. `APPROVAL_ENVELOPE_API=true`일 때만 있음 |
 | 없음(인증 없음) | `GET /healthz`, `GET /readyz` | 살아 있는지, 저장소를 읽는지 |
 
 `approval-gate`가 부르는 것(호출자 `approval`): 온톨로지의 제안 API `GET /v1/proposals/<ID>`, 이슈 조회 API `GET /v1/issues/<Issue 객체 ID>`, 역할 확인 API `POST /v1/authz/role-check`, 결정 기록 API `POST /v1/proposals/<ID>/decisions`.
@@ -19,7 +20,7 @@ Go에서는 `reqauth.Sign(request, body, caller, key, time.Now())`.
 - 알고리즘: HMAC-SHA256. 키는 32바이트(16진 64자), 호출자마다 하나나 둘(둘은 교체 기간)
 - 시각은 서버 시각의 앞뒤 300초까지
 - 300초 안의 재전송은 막지 않음. 접수는 같은 결과를 돌려주고, 클릭은 `duplicate_click`이나 `already_executed`로 끝남
-- `runtime` 키를 가진 쪽은 아무 Slack 사용자의 클릭을 만들 수 있음. 관문만 갖고 모델을 부르는 워커에는 주지 않음
+- `runtime` 키를 가진 쪽은 아무 Slack 사용자의 클릭을 만들 수 있음. 관문만 갖고 모델을 부르는 워커에는 주지 않음. 승인 문서를 읽는 데도 같은 키를 쓰므로 문서도 관문이 읽어 넘김
 
 고정값: 키 `0b` 32번 반복, 호출자 `ontology`, 시각 `1800000000`, `POST /v1/proposals`, 본문 `{"proposal_id":"prop-0001"}`
 
@@ -80,7 +81,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 상태 | `outcome` | `code` | 뜻 |
 |---|---|---|---|
 | 200 | `recorded` | | 승인을 기록함. 수가 모자람 |
-| 200 | `signed` | | 승인 문서를 발급하고 전달함 |
+| 200 | `signed` | | 승인 문서를 발급하고 전달함. 게시기가 실행하는 액션이면 저장함 |
 | 200 | `rejected` | | 거절함. `approvals`, `required`는 0 |
 | 200 | `refused` | `self_approval`, `not_allowed`, `owner_unknown`, `duplicate_click`, `already_executed`, `rejected`, `card_mismatch`, `sha_mismatch`, `expired`, `other` | 게이트가 거부함. `owner_unknown`은 이슈 대상의 소유 팀이 설정에 없거나 온톨로지에 이슈가 없어 아무도 승인·거절할 수 없음 |
 | 200 | `failed` | `sign_failed`, `delivery_failed` | 제안이 처리됨으로 끝남. 새 제안이 필요함 |
@@ -91,6 +92,27 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 503 | | `proposal_unavailable`, `role_unavailable`, `store_unavailable` | 판단하지 못함. 다시 누르면 됨. 커밋 응답만 잃은 경우의 다음 클릭은 `already_executed`이고 새 제안이 필요함 |
 
 - 온톨로지가 거절, 실패, 실행을 기록한 제안은 원본이 404를 돌려주므로 그 뒤의 클릭은 `refused`가 아니라 503 `proposal_unavailable`
+
+## GET /v1/approvals/<제안 ID>/envelope
+
+정의의 `executor`가 `publisher`인 액션의 승인 문서를 읽는다. `APPROVAL_ENVELOPE_API=true`가 아니면 경로가 없다(글 본문의 404).
+
+- 본문 없음. 서명 대상의 본문은 빈 바이트. 본문이 있으면 413
+- 200의 본문은 봉투 바이트 그대로([approval-v2.md](approval-v2.md)). 읽어도 상태가 바뀌지 않으므로 응답을 잃으면 다시 읽음
+- 받은 쪽은 `signature.Verifier`로 검증하고 nonce를 한 번만 받아야 함. 이 API는 같은 문서를 여러 번 내줌
+
+| 상태 | `code` | 뜻 | 다시 부르기 |
+|---|---|---|---|
+| 400 | `bad_request` | ID 형식 위반 | 안 함 |
+| 404 | `unknown_proposal` | 접수하지 않은 제안 | 안 함 |
+| 409 | `not_signed` | 서명 전, 거절됨, 서명 실패. 어느 쪽인지는 온톨로지의 제안 상태로 봄 | 상태가 `pending`이면 기한까지 |
+| 410 | `expired` | 제안이나 문서의 기한이 지남 | 안 함 |
+| 404 | `no_envelope` | 서명했지만 내줄 문서가 없음. `bot-guard`가 실행하는 액션이거나 저장된 문서가 검사를 통과하지 못함 | 안 함 |
+| 503 | `store_unavailable` | DB 오류 | 함 |
+
+- 저장된 문서도 내주기 전에 서명, 기한, 제안 ID, 지금 정의의 `executor`를 다시 확인함
+- 문서를 저장한 뒤 `signed` 응답만 잃었거나 저장의 커밋 응답을 잃은 경우에도 문서는 읽힘. 클릭 응답이 `sign_failed`여도 결정 기록이 `signed`면 문서가 있음
+- 문서에는 `reason`과 인자가 들어 있음. 로그에 남기지 않음
 
 ## 제안 API 응답 형식
 
@@ -172,6 +194,8 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 - 거부한 클릭, 접수, 만료는 보내지 않음
 
 ## 승인 문서 전달
+
+정의의 `executor`가 `guard`인 액션만 폴더로 전달한다. `publisher`인 액션의 문서는 폴더에 쓰지 않고 위 「GET /v1/approvals/<제안 ID>/envelope」로 내준다.
 
 - `APPROVAL_OUTBOX_DIR`에 `<제안 ID의 SHA-256 16진>.json`, 권한 0600. 내용은 봉투 바이트 그대로([approval-v2.md](approval-v2.md))
 - 임시 파일(`.tmp-*`)에 다 쓴 뒤 이름을 바꿈. 읽는 쪽은 `*.json`만 읽음

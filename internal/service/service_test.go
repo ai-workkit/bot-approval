@@ -60,8 +60,33 @@ func (s *source) set(err error) {
 // faultStore는 오류를 끼워 넣는 상태 저장소다.
 type faultStore struct {
 	approval.StateStore
+	approval.EnvelopeStore
 	get, add, finish error
 	finishDecision   error
+
+	finishSigned, readEnvelope, deleteEnvelopes error
+	envelope                                    []byte // 있으면 저장한 문서 대신 돌려준다
+}
+
+func (f *faultStore) FinishSigned(ctx context.Context, id string, envelope []byte, at time.Time) error {
+	if f.finishSigned != nil {
+		return f.finishSigned
+	}
+	return f.EnvelopeStore.FinishSigned(ctx, id, envelope, at)
+}
+
+func (f *faultStore) Envelope(ctx context.Context, id string) ([]byte, error) {
+	if f.readEnvelope != nil || f.envelope != nil {
+		return f.envelope, f.readEnvelope
+	}
+	return f.EnvelopeStore.Envelope(ctx, id)
+}
+
+func (f *faultStore) DeleteEnvelopes(ctx context.Context, before time.Time) (int64, error) {
+	if f.deleteEnvelopes != nil {
+		return 0, f.deleteEnvelopes
+	}
+	return f.EnvelopeStore.DeleteEnvelopes(ctx, before)
 }
 
 func (f *faultStore) FinishDecision(ctx context.Context, id string, seq int, refusal string) error {
@@ -171,7 +196,9 @@ type fixture struct {
 	attachments []signature.Attachment
 	deps        Deps
 	detailErr   error
-	detailOK    int // detailErr를 내기 전에 성공할 읽기 수
+	detailOK    int    // detailErr를 내기 전에 성공할 읽기 수
+	path        string // SQLite 파일
+	close       func() error
 }
 
 func newFixture(t *testing.T, edit ...func(*Deps)) *fixture {
@@ -181,15 +208,21 @@ func newFixture(t *testing.T, edit ...func(*Deps)) *fixture {
 
 func newFixtureWith(t *testing.T, files Files, edit ...func(*Deps)) *fixture {
 	t.Helper()
-	states, err := sqlitestore.Open(filepath.Join(t.TempDir(), "a.db"))
+	path := filepath.Join(t.TempDir(), "a.db")
+	states, err := sqlitestore.Open(path)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := states.PrepareEnvelopes(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = states.Close() })
 	f := &fixture{
 		t:        t,
 		source:   &source{Contents: storetest.NewContents()},
-		store:    &faultStore{StateStore: states},
+		store:    &faultStore{StateStore: states, EnvelopeStore: states},
+		path:     path,
+		close:    states.Close,
 		delivery: &delivery{got: make(chan struct{}, 8)},
 		roles:    newDirectory(),
 		files:    files,

@@ -64,6 +64,8 @@ type Handler struct {
 	MinApprovals int
 	// Policy면 사람은 승인도 거절도 하지 못하고 ApprovePolicy만 승인한다. PolicyAction 밖의 행동에는 효과가 없다.
 	Policy bool
+	// KeepEnvelope면 승인 문서를 Result에 담지 않고 서명 결과와 함께 EnvelopeStore에 저장한다.
+	KeepEnvelope bool
 }
 
 var cardHashRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -76,6 +78,8 @@ type Gate struct {
 	now      func() time.Time
 	recorder Recorder
 	issuer   Issuer
+	// envelopes가 없으면 KeepEnvelope인 행동은 서명에 실패한다.
+	envelopes EnvelopeStore
 }
 
 // New는 게이트를 만든다. store가 nil이면 NewMemStore, now가 nil이면 time.Now를 쓴다.
@@ -139,7 +143,9 @@ func (g *Gate) Propose(ctx context.Context, p Proposal) error {
 type Result struct {
 	Executed bool // 이번 클릭으로 실행됐나
 	// Envelope는 이번 클릭으로 승인 수가 차서 발급한 서명된 승인 문서다. Issuer를 단 게이트에서만 채워진다.
-	Envelope  string
+	Envelope string
+	// Kept는 이번 클릭으로 발급한 승인 문서를 EnvelopeStore에 저장했다는 뜻이다. 이때 Envelope는 비어 있다.
+	Kept      bool
 	Approvals int // 지금까지 모인 승인 수
 	Required  int
 }
@@ -227,7 +233,7 @@ func (g *Gate) approve(ctx context.Context, h Handler, p Proposal, approver, rol
 		return g.finish(ctx, res, p, approver, approvals, start, err)
 	}
 	if sign != nil {
-		return g.issue(ctx, sign, res, p, approver, approvals, start)
+		return g.issue(ctx, sign, h.KeepEnvelope, res, p, approver, approvals, start)
 	}
 	return g.finish(ctx, res, p, approver, approvals, start, h.Run(ctx, p.Target))
 }
@@ -260,18 +266,26 @@ func (g *Gate) finish(ctx context.Context, res Result, p Proposal, approver stri
 
 // issue는 승인 수가 찬 제안에 서명한 승인 문서를 발급한다. 실행은 문서를 검증하는 쪽이 한다.
 // 선점은 이미 끝났으므로 같은 제안에 두 번 서명하지 않는다. 문서를 잃어도 다시 발급하지 않고 새 제안을 만든다.
-func (g *Gate) issue(ctx context.Context, sign signFunc, res Result, p Proposal, approver string, approvals int, start time.Time) (Result, error) {
+// keep이면 문서를 저장해야 발급한 것이다. 저장하지 못한 문서는 넘길 길이 없어 서명 실패로 끝낸다.
+func (g *Gate) issue(ctx context.Context, sign signFunc, keep bool, res Result, p Proposal, approver string, approvals int, start time.Time) (Result, error) {
 	rec, err := g.store.Get(ctx, p.ID)
 	var envelope []byte
 	if err == nil {
 		envelope, err = sign(rec, g.now())
 	}
+	if err == nil && keep {
+		err = g.keep(ctx, p.ID, envelope)
+	}
 	if err != nil {
 		return g.finish(ctx, res, p, approver, approvals, start, fmt.Errorf("%w: %v", ErrSignFailed, err))
 	}
 	end := g.now()
-	res.Envelope = string(envelope)
 	g.emit(ctx, Event{Kind: EventSigned, Proposal: p, Actor: approver, Approvals: approvals, Start: start, End: end})
+	if keep {
+		res.Kept = true
+		return res, nil
+	}
+	res.Envelope = string(envelope)
 	if finErr := g.store.Finish(ctx, p.ID, nil, end); finErr != nil {
 		return res, fmt.Errorf("발급 결과 기록 실패: %w", finErr)
 	}

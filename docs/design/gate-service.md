@@ -175,6 +175,12 @@ SQLite는 스키마 판 3(#14에서 판 4).
 - 열 단위 `UPDATE` 권한이 늘어남(아래 「서비스 역할 권한」). 0006을 적용한 뒤, 새 실행 파일이 뜨기 전에 줘야 함
 - SQLite는 스키마 판 5
 
+`migrations/0007_approval_envelopes.sql`(#52): 게시기가 읽을 승인 문서의 테이블 `approval_envelopes(proposal_id, envelope)`
+
+- 상태 테이블에 열을 더하지 않고 따로 둠. 제안 내용이 든 값이 상태 행에 섞이지 않고, 지우는 권한을 이 테이블에만 줌. `UPDATE` 권한은 필요 없음
+- `pgstore.Open`은 이 테이블을 보지 않음. `APPROVAL_ENVELOPE_API=true`일 때만 `PrepareEnvelopes`가 테이블과 권한 셋을 확인하고 모자라면 시작하지 않음. 켜지 않은 배포는 0007과 새 권한 없이도 돎
+- SQLite는 켤 때 테이블을 만들고 스키마 판은 5 그대로. 기존 테이블이 바뀌지 않아 옛 실행 파일로 되돌려도 파일이 열림
+
 ### 서비스 역할 권한
 
 `bot-deploy#24`에 넘기는 값. 이 저장소에서는 부여하지 않음.
@@ -183,7 +189,9 @@ SQLite는 스키마 판 3(#14에서 판 4).
 |---|---|
 | `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)` |
 | `approval_approvers` | `SELECT`, `INSERT` |
+| `approval_envelopes`(#52) | `SELECT`, `INSERT`, `DELETE`. `APPROVAL_ENVELOPE_API=true`일 때만 |
 
+- `approval_envelopes`의 권한은 0006의 열 권한과 다른 배포로 줌. `bot-migrate`는 권한 SQL이 가리키는 테이블이 없으면 배포를 멈추므로, 함께 넣으면 0007이 없는 이미지를 배포할 수 없게 됨. 순서: 이 저장소의 0007이 든 이미지 → `bot-deploy`의 권한 SQL → `APPROVAL_ENVELOPE_API=true`
 - `UPDATE`를 열로 좁히면 서비스 역할이 `required`, `expires_at`, 두 해시를 고치지 못함. `TestServiceRole_DocumentedGrants`가 이 권한만으로 저장소가 도는지 봄. `FOR UPDATE`는 열 하나의 `UPDATE` 권한이면 됨
 
 ### 오류와 실패 때 동작
@@ -548,7 +556,28 @@ type Handler struct {
 - 거부된 결정도 `decisions_done`에 세고 `decision_refusal`에 `<kind> <코드>`를 남김. 승인 상태는 그대로라 `decisions_done`을 되돌리면 다시 보냄
 - 기본은 끔. 켜기 전에 온톨로지가 결정 기록 API를 가진 판이어야 함
 
+### 게시기가 읽는 승인 문서 (#52)
+
+`internal/service/envelope.go`. 정의의 `executor`가 `publisher`인 액션의 문서는 폴더에 쓰지 않고 저장했다가 `GET /v1/approvals/{id}/envelope`로 내줌.
+
+- `Handler.KeepEnvelope`면 게이트가 `EnvelopeStore.FinishSigned`로 서명 결과와 문서를 한 트랜잭션에 저장하고 `Result.Kept`만 돌려줌. 문서가 게이트 밖으로 나오지 않아 폴더에 쓸 수 없음
+- 저장하지 못하면 서명 실패로 끝냄. 폴더로 넘기는 액션은 결과 기록이 실패해도 문서를 넘기지만, 이 액션은 저장이 곧 전달이라 넘길 길이 없음
+- 커밋은 됐는데 응답만 잃으면 클릭 응답은 `sign_failed`, DB는 서명됨으로 남고 문서도 읽힘. 결정 기록에는 DB대로 `signed`가 감
+- `bot-guard`가 실행하는 액션의 문서가 나가지 않게 네 곳에서 막음: 저장(`KeepEnvelope`가 `publisher`일 때만 참), 정의 읽기(`guard`, `publisher` 밖의 `executor`와 버전마다 `executor`가 다른 액션을 거부), 내줄 때 문서의 액션을 지금 정의로 다시 확인, 끈 채로는 게시기 액션을 켤 수 없음
+- 내줄 때 이 게이트의 공개 키로 다시 검증함. 서명 키를 바꾸고 다시 띄우면 앞 키로 서명한 문서는 `no_envelope`. 새 제안을 만듦
+- 호출자는 `runtime`. 이 키로는 클릭도 보낼 수 있으므로 워크플로 워커에 주지 않고 관문이 읽어 넘김
+
+보관 기간은 제안 기한 + 1분.
+
+- 문서의 기한은 제안 기한을 넘지 않고 게시기의 검증기도 기한이 지나면 거부함. 그 뒤에 둘 이유가 없음. 지금 `publisher`인 정의는 `expires_in` 1800초라 길어도 31분쯤이고, 다른 정의가 더해져도 `expires_in` 상한인 하루
+- 읽어 갔다고 바로 지우지 않음. 응답을 잃으면 다시 읽을 수 없고 다시 서명하지도 않음
+- 1분은 복제본 사이의 시계 차이. 앞선 복제본이 다른 복제본이 아직 내주는 문서를 지우지 않게 함
+- 문서에는 `reason`과 인자가 들어 있어, 제안 내용을 DB에 두지 않는다는 #22의 규칙에서 기한이 있는 예외임. `guard` 액션에는 그대로 지켜짐
+- 지운 행의 바이트는 Postgres의 `VACUUM`이나 SQLite의 페이지 재사용 전까지 파일에 남을 수 있음
+
 ### 승인 문서 전달
+
+정의의 `executor`가 `guard`인 액션에만 씀.
 
 ```go
 // Delivery는 서명한 승인 문서를 실행기 쪽으로 넘긴다. 돌아오면 재시작해도 문서가 남아 있어야 한다.
@@ -588,6 +617,7 @@ type Delivery interface {
 | `APPROVAL_OUTBOX_DIR` | 예 | 승인 문서 폴더 |
 | `APPROVAL_OTLP_TRACES_URL` | 예 | `otelrecord.NewProvider`의 `EndpointURL` |
 | `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`. 비우면 `false`이고 시작할 때 알림 |
+| `APPROVAL_ENVELOPE_API` | 아니오 | `true`, `false`. 비우면 `false` |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름. 그 이름은 `APPROVAL_`로 시작하지 않음
 - 비밀값 파일은 소유자만 읽는 일반 파일(권한의 `0077` 비트가 0). 시드는 `signature.SeedFromFile`, `signature.SeedFromEnv`를 그대로 씀
@@ -696,6 +726,15 @@ type Delivery interface {
 | 정책 승인의 커밋 묶기, 기한, 1회 발급(#15) | `ApprovePolicy`에서 `blocked`를 부르지 않음 | `TestApprovePolicy_Refusals`, `TestApprovePolicy_SignsOnce` |
 | 확인 없는 정책 승인 거부(#15) | `CheckPolicy`의 오류를 무시함 | `TestPolicy_RefusesWithoutCheck`, `TestNew_PolicyNeedsChecker` |
 | 정책 승인 액션의 사람 클릭 거부(#15) | `authorize`에서 `Policy`를 보지 않음 | `TestApprovePolicy_HumanCannotDecide` |
+| 게시기 액션의 문서를 폴더에 쓰지 않음(#52) | `issue`가 `Kept`일 때도 `Envelope`를 채움 | `TestKeepEnvelope_StoresInsteadOfReturning` |
+| `guard` 액션의 문서를 저장하지 않음(#52) | `KeepEnvelope`를 늘 참으로 둠 | `TestEnvelope_GuardActionStaysOut`, `TestInteractions_ApproveAndSign` |
+| 내줄 때 실행기, 제안 ID, 서명을 다시 확인(#52) | `checkEnvelope`의 검사를 하나씩 뺌 | `TestEnvelope_ChecksStoredDocumentAgain` |
+| 서명 전 제안과 기한이 지난 문서 거부(#52) | `Finished`, `ExpiresAt` 검사 삭제 | `TestEnvelope_NotSigned`, `TestEnvelope_Expired` |
+| 서명 결과와 문서를 함께 저장(#52) | `FinishSigned`를 두 문장으로 나눔 | `TestFinishSigned_IsAtomic` |
+| 끈 채로 게시기 액션을 켜지 않음(#52) | `New`의 `Envelopes` 확인 삭제 | `TestEnvelope_OffByDefault` |
+| 모르는 실행기 거부(#52) | `executor` 검사 삭제 | `TestDefinitions_Executor` |
+| 모자란 권한으로 켜지 않음(#52) | `PrepareEnvelopes`의 권한 검사 삭제 | `TestPrepareEnvelopes_MissingGrant` |
+| 기한이 지난 문서 삭제(#52) | `SweepEnvelopes`를 돌리지 않음 | `TestPostgres_SweepsExpiredEnvelopes`, `TestDeleteExpiredEnvelopes` |
 | 권한이 넓은 비밀값 파일 거부 | 권한 검사 삭제 | `TestConfig_RejectsReadableSecretFile` |
 | 비밀값을 로그와 오류에 남기지 않음 | 오류에 읽은 값을 넣음 | `TestConfig_ErrorsHideSecrets`, `TestBinary_LogsHideSecretsAndContent` |
 | 설정 오타 거부 | 모르는 키 검사 삭제 | `TestConfig_RejectsUnknownKey` |

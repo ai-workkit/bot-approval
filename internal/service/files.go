@@ -28,6 +28,7 @@ type Files struct {
 	Users       map[string]string // <팀 ID>/<사용자 ID> → 사람 ID
 	Owners      Owners
 	submissions map[actionVersion]Submission
+	publisher   map[string]bool // 게시기가 실행하는 액션
 }
 
 type actionVersion struct{ action, version string }
@@ -68,7 +69,7 @@ func LoadFiles(actions []byte, rulesPath, usersPath, ownersPath string) (Files, 
 	if err != nil {
 		return Files{}, fmt.Errorf("액션 정의: %w", err)
 	}
-	f := Files{submissions: map[actionVersion]Submission{}}
+	f := Files{submissions: map[actionVersion]Submission{}, publisher: map[string]bool{}}
 	if err := readJSON(rulesPath, &f.Rules); err != nil {
 		return Files{}, err
 	}
@@ -80,6 +81,7 @@ func LoadFiles(actions []byte, rulesPath, usersPath, ownersPath string) (Files, 
 		if _, ok := f.Rules[d.card.Action]; ok {
 			enabled = append(enabled, d.card)
 			f.submissions[actionVersion{d.card.Action, d.card.Version}] = d.submission
+			f.publisher[d.card.Action] = d.executor == executorPublisher
 		}
 	}
 	if f.Actions, err = signature.NewActionDefs(enabled...); err != nil {
@@ -109,6 +111,7 @@ func checkRules(rules map[string]Rule, defs []definition) error {
 			signRules []string
 			known     bool
 			policy    bool
+			executor  string
 		)
 		for _, d := range defs { // 고정한 버전이 여럿이면 가장 엄한 조건
 			if d.card.Action != action {
@@ -117,7 +120,11 @@ func checkRules(rules map[string]Rule, defs []definition) error {
 			if known && d.submission.policy() != policy {
 				return fmt.Errorf("%q는 사람 승인이 있는 버전과 없는 버전이 섞여 켤 수 없음", action)
 			}
+			if known && d.executor != executor {
+				return fmt.Errorf("%q는 버전마다 실행기가 달라 켤 수 없음", action)
+			}
 			known, policy, approvals = true, d.submission.policy(), max(approvals, d.submission.Approvals)
+			executor = d.executor
 			signRules = append(signRules, d.signRules...)
 		}
 		switch {

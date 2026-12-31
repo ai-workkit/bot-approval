@@ -38,12 +38,23 @@ func (p *policyCheck) CheckPolicy(_ context.Context, got approval.Proposal, c si
 
 func policyFixture(t *testing.T) (*fixture, *policyCheck) {
 	t.Helper()
-	files, err := load(t, string(defs.ActionsJSON), policyRules, usersJSON)
+	return policyFixtureFor(t, string(defs.ActionsJSON))
+}
+
+// guardPolicyActions는 정책 승인 액션을 bot-guard가 실행하는 것으로 바꾼 정의다. 문서가 폴더로 간다.
+func guardPolicyActions(t *testing.T) string {
+	t.Helper()
+	return swap(t, string(defs.ActionsJSON), `"executor": "publisher"`, `"executor": "guard"`)
+}
+
+func policyFixtureFor(t *testing.T, actions string) (*fixture, *policyCheck) {
+	t.Helper()
+	files, err := load(t, actions, policyRules, usersJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check := &policyCheck{sha: headSHA}
-	f := newFixtureWith(t, files, func(d *Deps) { d.Policy = check })
+	f := newFixtureWith(t, files, func(d *Deps) { d.Policy = check; keep(d) })
 	f.version = policyVersion
 	f.params = signature.Params{
 		signature.StringParam("pr", "pr:1"), signature.StringParam("head_sha", headSHA),
@@ -62,13 +73,14 @@ func TestPolicy_SignsOnIntake(t *testing.T) {
 	if code != 201 || !strings.Contains(body, `"message":{"text":"정책 승인: post_review_comment","blocks":[]}`) {
 		t.Fatalf("접수 %d %s", code, body)
 	}
-	if f.delivery.count() != 1 {
-		t.Fatalf("문서 %d개", f.delivery.count())
+	code, document := f.envelope("prop-0001")
+	if code != 200 || f.delivery.count() != 0 {
+		t.Fatalf("문서 %d %s, 폴더로 넘긴 문서 %d개", code, document, f.delivery.count())
 	}
 	var env struct {
 		Payload string `json:"payload"`
 	}
-	if err := json.Unmarshal(f.delivery.docs[0], &env); err != nil {
+	if err := json.Unmarshal([]byte(document), &env); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(env.Payload)
@@ -94,8 +106,8 @@ func TestPolicy_SignsOnIntake(t *testing.T) {
 	}
 	code, body = f.propose("prop-0001")
 	want(t, code, body, 409, errBody("proposal_conflict"))
-	if f.delivery.count() != 1 {
-		t.Fatalf("다시 접수해 문서가 %d개", f.delivery.count())
+	if code, again := f.envelope("prop-0001"); code != 200 || again != document {
+		t.Fatalf("다시 접수해 문서가 바뀜: %d %s", code, again)
 	}
 }
 
@@ -120,9 +132,14 @@ func TestPolicy_RefusesWithoutCheck(t *testing.T) {
 			if s := f.state("prop-0001"); f.delivery.count() != 0 || len(s.Approvers) != 0 || s.Claimed {
 				t.Fatalf("상태 %+v, 문서 %d개", s, f.delivery.count())
 			}
+			code, body = f.envelope("prop-0001")
+			want(t, code, body, 409, errBody("not_signed"))
 			check.sha, check.err = headSHA, nil
-			if code, body = f.propose("prop-0001"); code != 200 || f.delivery.count() != 1 {
-				t.Fatalf("다시 접수 %d %s, 문서 %d개", code, body, f.delivery.count())
+			if code, body = f.propose("prop-0001"); code != 200 {
+				t.Fatalf("다시 접수 %d %s", code, body)
+			}
+			if code, body = f.envelope("prop-0001"); code != 200 || f.delivery.count() != 0 {
+				t.Fatalf("문서 %d %s, 폴더로 넘긴 문서 %d개", code, body, f.delivery.count())
 			}
 		})
 	}
@@ -138,9 +155,22 @@ func TestPolicy_NeedsBoundSHA(t *testing.T) {
 	}
 }
 
+// 정의의 실행기가 bot-guard로 바뀌면 다시 폴더로 간다.
 func TestPolicy_DeliveryFailureIsFinal(t *testing.T) {
-	f, _ := policyFixture(t)
+	f, _ := policyFixtureFor(t, guardPolicyActions(t))
 	f.delivery.err = errors.New("disk full")
+	for range 2 {
+		code, body := f.propose("prop-0001")
+		want(t, code, body, 409, errBody("proposal_conflict"))
+	}
+	if s := f.state("prop-0001"); !s.Claimed || f.delivery.count() != 0 {
+		t.Fatalf("상태 %+v", s)
+	}
+}
+
+func TestPolicy_StoreFailureIsFinal(t *testing.T) {
+	f, _ := policyFixture(t)
+	f.store.finishSigned = errors.New("disk full")
 	for range 2 {
 		code, body := f.propose("prop-0001")
 		want(t, code, body, 409, errBody("proposal_conflict"))
