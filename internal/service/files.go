@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -12,38 +13,31 @@ import (
 	"github.com/ai-workkit/bot-approval/signature"
 )
 
-const (
-	personPrefix    = "person:"
-	maxMinApprovals = 16 // 승인 문서의 승인자 상한
-	highRiskMinimum = 2
-	riskHighKeyword = "high"
-)
+const personPrefix = "person:"
 
-// Rule은 액션 하나의 승인 조건이다.
+// Rule은 켤 액션 하나의 설정이다. 정의의 승인 조건을 조일 수만 있다.
 type Rule struct {
-	MinApprovals int      `json:"min_approvals"`
+	MinApprovals int      `json:"min_approvals"` // 정의의 approvals 이상
 	Approvers    []string `json:"approvers"`
+	// SkipSignRules는 정의의 sign 단계 규칙을 돌리지 않고 승인받는다는 표시다. 규칙이 있는 액션은 이 표시 없이 켜지지 않는다.
+	SkipSignRules bool `json:"skip_sign_rules"`
 }
 
-// Files는 설정 파일을 검사한 결과다.
+// Files는 정의와 설정 파일을 검사한 결과다. 규칙 파일에 없는 액션의 정의는 담지 않는다.
 type Files struct {
-	Actions signature.ActionDefs
-	Rules   map[string]Rule   // 액션 이름 → 승인 조건
-	Users   map[string]string // <팀 ID>/<사용자 ID> → 사람 ID
-	Owners  Owners
+	Actions     signature.ActionDefs
+	Rules       map[string]Rule   // 액션 이름 → 설정
+	Users       map[string]string // <팀 ID>/<사용자 ID> → 사람 ID
+	Owners      Owners
+	submissions map[actionVersion]Submission
 }
 
-type actionFile struct {
-	Action       string `json:"action"`
-	Version      string `json:"version"`
-	Description  string `json:"description"`
-	Risk         string `json:"risk"`
-	RevertKind   string `json:"revert_kind"`
-	RevertAction string `json:"revert_action"`
-	Params       []struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
-	} `json:"params"`
+type actionVersion struct{ action, version string }
+
+// Submission은 켜진 액션의 (action, version)에 정의된 승인 조건이다.
+func (f Files) Submission(action, version string) (Submission, bool) {
+	s, ok := f.submissions[actionVersion{action, version}]
+	return s, ok
 }
 
 // readJSON은 모르는 필드와 중복 키를 거부하고 읽는다.
@@ -69,38 +63,29 @@ func checkPerson(id string) error {
 	return nil
 }
 
-// LoadFiles는 액션, 규칙, 사용자, 소유 팀 파일을 읽고 서로 맞는지 검사한다.
-// 소유 팀 파일은 이슈 액션이 없을 때만 비울 수 있다.
-func LoadFiles(actionsPath, rulesPath, usersPath, ownersPath string) (Files, error) {
-	var actions []actionFile
-	if err := readJSON(actionsPath, &actions); err != nil {
-		return Files{}, err
+// LoadFiles는 정의(defs/actions.json의 내용)와 규칙, 사용자, 소유 팀 파일을 읽고 서로 맞는지 검사한다.
+// 소유 팀 파일은 소유 팀이 승인하는 액션을 켜지 않을 때만 비울 수 있다.
+func LoadFiles(actions []byte, rulesPath, usersPath, ownersPath string) (Files, error) {
+	defs, err := loadDefinitions(actions)
+	if err != nil {
+		return Files{}, fmt.Errorf("액션 정의: %w", err)
 	}
-	if len(actions) == 0 {
-		return Files{}, fmt.Errorf("%s: 액션 정의가 없음", actionsPath)
-	}
-	defs := make([]signature.ActionDef, len(actions))
-	highRisk := map[string]bool{} // 액션 이름 → 한 판이라도 high
-	for i, a := range actions {
-		defs[i] = signature.ActionDef{
-			Action: a.Action, Version: a.Version, Description: a.Description, Risk: a.Risk,
-			RevertKind: a.RevertKind, RevertAction: a.RevertAction,
-		}
-		for _, p := range a.Params {
-			defs[i].Params = append(defs[i].Params, signature.ParamDef{Name: p.Name, Type: p.Type})
-		}
-		highRisk[a.Action] = highRisk[a.Action] || a.Risk == riskHighKeyword
-	}
-	f := Files{}
-	var err error
-	if f.Actions, err = signature.NewActionDefs(defs...); err != nil {
-		return Files{}, fmt.Errorf("%s: %w", actionsPath, err)
-	}
+	f := Files{submissions: map[actionVersion]Submission{}}
 	if err := readJSON(rulesPath, &f.Rules); err != nil {
 		return Files{}, err
 	}
-	if err := checkRules(f.Rules, highRisk); err != nil {
+	if err := checkRules(f.Rules, defs); err != nil {
 		return Files{}, fmt.Errorf("%s: %w", rulesPath, err)
+	}
+	var enabled []signature.ActionDef
+	for _, d := range defs {
+		if _, ok := f.Rules[d.card.Action]; ok {
+			enabled = append(enabled, d.card)
+			f.submissions[actionVersion{d.card.Action, d.card.Version}] = d.submission
+		}
+	}
+	if f.Actions, err = signature.NewActionDefs(enabled...); err != nil {
+		return Files{}, err
 	}
 	if err := readJSON(usersPath, &f.Users); err != nil {
 		return Files{}, err
@@ -110,29 +95,43 @@ func LoadFiles(actionsPath, rulesPath, usersPath, ownersPath string) (Files, err
 			return Files{}, fmt.Errorf("%s: %q의 값 %w", usersPath, slackID, err)
 		}
 	}
-	if f.Owners, err = loadOwners(ownersPath, f.Rules); err != nil {
+	if f.Owners, err = loadOwners(ownersPath, f.submissions); err != nil {
 		return Files{}, err
 	}
 	return f, nil
 }
 
-func checkRules(rules map[string]Rule, highRisk map[string]bool) error {
-	for action := range highRisk {
-		if _, ok := rules[action]; !ok {
-			return fmt.Errorf("액션 %q의 규칙이 없음", action)
-		}
+func checkRules(rules map[string]Rule, defs []definition) error {
+	if len(rules) == 0 {
+		return errors.New("켤 액션이 없음")
 	}
 	for action, r := range rules {
-		high, known := highRisk[action]
+		var (
+			approvals int
+			signRules []string
+			known     bool
+		)
+		for _, d := range defs { // 고정한 버전이 여럿이면 가장 엄한 조건
+			if d.card.Action != action {
+				continue
+			}
+			if d.submission.Approvals == 0 {
+				return fmt.Errorf("%q는 사람 승인이 없는 액션이라 켤 수 없음", action)
+			}
+			known, approvals = true, max(approvals, d.submission.Approvals)
+			signRules = append(signRules, d.signRules...)
+		}
 		switch {
 		case !known:
-			return fmt.Errorf("액션 파일에 없는 %q의 규칙", action)
-		case r.MinApprovals < 1 || r.MinApprovals > maxMinApprovals:
-			return fmt.Errorf("%q의 min_approvals는 1~%d", action, maxMinApprovals)
-		case high && r.MinApprovals < highRiskMinimum:
-			return fmt.Errorf("%q는 risk high라 min_approvals가 %d 이상이어야 함", action, highRiskMinimum)
+			return fmt.Errorf("정의에 없는 %q의 규칙", action)
+		case r.MinApprovals < approvals || r.MinApprovals > maxApprovals:
+			return fmt.Errorf("%q의 min_approvals는 정의의 approvals부터라 %d~%d", action, approvals, maxApprovals)
 		case len(r.Approvers) < r.MinApprovals:
 			return fmt.Errorf("%q의 approvers가 min_approvals보다 적음", action)
+		case len(signRules) > 0 && !r.SkipSignRules:
+			return fmt.Errorf("%q의 sign 단계 규칙 %q를 돌리는 코드가 없음. 규칙 없이 승인받으려면 skip_sign_rules를 적음", action, signRules)
+		case len(signRules) == 0 && r.SkipSignRules:
+			return fmt.Errorf("%q에는 skip_sign_rules로 건너뛸 규칙이 없음", action)
 		}
 		for i, who := range r.Approvers {
 			if err := checkPerson(who); err != nil {

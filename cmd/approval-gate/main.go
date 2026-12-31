@@ -19,6 +19,7 @@ import (
 	"github.com/ai-workkit/bot-approval/approval/pgstore"
 	"github.com/ai-workkit/bot-approval/approval/sqlitestore"
 	"github.com/ai-workkit/bot-approval/botrecord"
+	"github.com/ai-workkit/bot-approval/defs"
 	"github.com/ai-workkit/bot-approval/internal/proposalapi"
 	"github.com/ai-workkit/bot-approval/internal/service"
 	"github.com/ai-workkit/bot-approval/signature"
@@ -79,7 +80,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	if err != nil {
 		return configError{err}
 	}
-	files, err := service.LoadFiles(cfg.ActionsFile, cfg.RulesFile, cfg.UsersFile, cfg.OwnersFile)
+	files, err := service.LoadFiles(defs.ActionsJSON, cfg.RulesFile, cfg.UsersFile, cfg.OwnersFile)
 	if err != nil {
 		return configError{err}
 	}

@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-workkit/bot-approval/defs"
 	"github.com/ai-workkit/bot-approval/internal/service"
 	"github.com/ai-workkit/bot-approval/reqauth"
 	"github.com/ai-workkit/bot-approval/signature"
@@ -33,11 +34,11 @@ const (
 	carol = "U0003" // 제안을 요청한 사람
 	dave  = "U0004"
 
-	actionsJSON = `[{"action":"create_issue","version":"0123456789abcdef","description":"이슈를 만든다","risk":"medium",` +
-		`"revert_kind":"action","revert_action":"close_issue","params":[{"name":"tracker","type":"enum"},{"name":"container","type":"string"},{"name":"title","type":"string"},{"name":"labels","type":"string_list"}]},` +
-		`{"action":"close_issue","version":"fedcba9876543210","description":"만든 이슈를 닫는다","risk":"medium",` +
-		`"revert_kind":"none","revert_action":"","params":[{"name":"issue","type":"object_ref"}]}]`
-	rulesJSON = `{"create_issue":{"min_approvals":2,"approvers":["person:alice","person:bob","person:carol","person:dave"]},` +
+	// defs/actions.json에 고정한 버전이다.
+	createVersion = "6aa4853a8d67f1db"
+	closeVersion  = "4f39ec8b744ccb03"
+
+	rulesJSON = `{"create_issue":{"min_approvals":2,"skip_sign_rules":true,"approvers":["person:alice","person:bob","person:carol","person:dave"]},` +
 		`"close_issue":{"min_approvals":2,"approvers":["person:alice","person:bob","person:carol","person:dave"]}}`
 	usersJSON  = `{"T0001/U0001":"person:alice","T0001/U0002":"person:bob","T0001/U0003":"person:carol","T0001/U0004":"person:dave"}`
 	ownersJSON = `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex","ai-workkit/other":"team:other"},` +
@@ -124,7 +125,6 @@ func newHarness(t *testing.T) *harness {
 		"APPROVAL_KEY_ID":                "k1",
 		"APPROVAL_SEED_FILE":             write("seed", seed+"\n"),
 		"APPROVAL_MAX_TTL_SECS":          "3600",
-		"APPROVAL_ACTIONS_FILE":          write("actions.json", actionsJSON),
 		"APPROVAL_RULES_FILE":            write("rules.json", rulesJSON),
 		"APPROVAL_USERS_FILE":            write("users.json", usersJSON),
 		"APPROVAL_OWNERS_FILE":           write("owners.json", ownersJSON),
@@ -179,7 +179,7 @@ func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name, ok := strings.CutPrefix(r.URL.Path, "/v1/proposals/close-"); ok {
-		_, _ = io.WriteString(w, `{"proposal_id":"close-`+name+`","action_type":"close_issue","action_type_version":"fedcba9876543210",`+
+		_, _ = io.WriteString(w, `{"proposal_id":"close-`+name+`","action_type":"close_issue","action_type_version":"`+closeVersion+`",`+
 			`"target":"issue:`+name+`","params":{"issue":"issue:`+name+`"},"attachments":[],"reason":"고침","bound_sha":"",`+
 			`"requested_by":"bot:ops-board","on_behalf_of":"person:carol","expires_at":`+strconv.FormatInt(h.expires, 10)+
 			`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}`)
@@ -189,7 +189,7 @@ func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	_, _ = io.WriteString(w, `{"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"0123456789abcdef",`+
+	_, _ = io.WriteString(w, `{"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"`+createVersion+`",`+
 		`"target":"ai-workkit/bot-guard","params":{"labels":["p1"],"title":"`+paramMark+`","container":"ai-workkit/bot-guard","tracker":"github"},"attachments":[],`+
 		`"reason":"`+h.reason+`","bound_sha":"","requested_by":"bot:ops-board","on_behalf_of":"person:carol",`+
 		`"expires_at":`+strconv.FormatInt(h.expires, 10)+`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}`)
@@ -368,7 +368,7 @@ func documents(t *testing.T, dir string) [][]byte {
 
 func (h *harness) verify(doc []byte) signature.Payload {
 	h.t.Helper()
-	files, err := service.LoadFiles(h.env["APPROVAL_ACTIONS_FILE"], h.env["APPROVAL_RULES_FILE"], h.env["APPROVAL_USERS_FILE"], h.env["APPROVAL_OWNERS_FILE"])
+	files, err := service.LoadFiles(defs.ActionsJSON, h.env["APPROVAL_RULES_FILE"], h.env["APPROVAL_USERS_FILE"], h.env["APPROVAL_OWNERS_FILE"])
 	if err != nil {
 		h.t.Fatal(err)
 	}

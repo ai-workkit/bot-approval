@@ -366,7 +366,7 @@ func Verify(keys map[string][]Key, r *http.Request, body []byte, now time.Time) 
 
 1. `ProposalSource.Proposal`로 내용 읽기
 2. `bound_sha`가 비어 있지 않으면 거부. 클릭 시점의 커밋을 다시 읽는 코드가 #13에 있어, 받아도 승인될 수 없음
-3. `Signer.Card` → `card.New`. `View.Required`는 규칙 파일의 `min_approvals`
+3. `Signer.Card` → `card.New`. `View.Required`는 규칙 파일의 `min_approvals`이고 정의의 `approvals`보다 적을 수 없음. 기한은 정의의 `expires_in`까지로 줄임
 4. `CardSHA256`을 채워 `Gate.Propose`
 5. 201과 아래 본문. `message`는 `card.Message` 그대로이고 게시기가 Slack에 올림
 
@@ -381,7 +381,7 @@ func Verify(keys map[string][]Key, r *http.Request, body []byte, now time.Time) 
 | 404 | `unknown_proposal` | 원본에 없음 |
 | 409 | `proposal_conflict` | 같은 ID가 있는데 내용이나 카드가 다름, 이미 선점·거절됨, 기한 지남 |
 | 422 | `invalid_proposal` | 원본 응답의 필드 누락·형식, 요청자 규칙 위반, `traceparent` 없음, 카드를 만들 수 없는 인자 |
-| 422 | `unknown_action` | 액션 파일에 `(action, version)`이 없음 |
+| 422 | `unknown_action` | 켜진 액션의 정의에 `(action, version)`이 없음 |
 | 422 | `bound_sha_unsupported` | `bound_sha`가 있음 |
 | 422 | `card_too_large`, `expired` | `card.ErrTooLarge`, `approval.ErrExpired` |
 | 503 | `proposal_unavailable`, `store_unavailable` | 원본이나 DB 오류. 다시 부르면 됨 |
@@ -491,7 +491,7 @@ type Handler struct {
   - 찾는 순서는 `ai-workkit/ontology` `docs/design/domain-ontology.md` 「Issue의 소유 팀」. 값이 없으면 `ErrOwnerUnknown`(`ErrNotAllowed`를 감쌈, 코드 `owner_unknown`)
   - 인자는 `Signer.Card`로 다시 만든 카드에서 읽고 해시가 접수 때와 다르면 `ErrProposalChanged`. 그래서 이슈 액션의 클릭은 원본을 한 번 더 읽음
   - `close_issue`의 이슈는 `internal/proposalapi/issue.go`가 읽음(#35). 온톨로지 API는 질의와 제안을 함께 맡는 서비스 하나라 제안 API의 주소와 키를 그대로 씀. 형식은 `docs/gate-api.md` 「이슈 조회 API 응답 형식」이고 `ontology#27`에 요청하는 값
-  - 이 두 액션은 규칙 파일로 끌 수 없음. 정의에서 `role_scope`를 읽는 일은 #13
+  - 소유 팀을 볼지는 정의의 `role_scope`가 정함(#13). `target_owner`인데 소유 팀을 찾는 방법이 없는 액션은 `ErrOwnerUnknown`
 - `ErrNotAllowed`가 아닌 오류는 `ErrRoleUnavailable`로 감싸 거부하고 `refused` 사건을 남김
 - 이 서비스의 구현은 규칙 파일의 목록을 보는 `fileRoles`. 온톨로지 권한 API 구현과 `role_at_decision`은 #14
 - `approval.RefusalCode(err error) string`(신규, `approval/event.go`): `botrecord`의 코드 표를 옮기고 `role_unavailable`, `expired`를 더함. `botrecord`는 이 함수를 부르고 지금 남기는 값은 그대로
@@ -525,10 +525,9 @@ type Delivery interface {
 | `APPROVAL_KEY_ID` | 예 | 서명 키 이름 |
 | `APPROVAL_SEED_FILE`, `APPROVAL_SEED_ENV` | 하나 | 비밀값. 서명 시드 |
 | `APPROVAL_MAX_TTL_SECS` | 예 | 1~86400. `guard.toml`의 `max_ttl_secs` 이하 |
-| `APPROVAL_ACTIONS_FILE` | 예 | 아래 「설정 파일」 |
 | `APPROVAL_RULES_FILE` | 예 | 아래 「설정 파일」 |
 | `APPROVAL_USERS_FILE` | 예 | 아래 「설정 파일」 |
-| `APPROVAL_OWNERS_FILE` | 이슈 액션이 있을 때 | 아래 「설정 파일」 |
+| `APPROVAL_OWNERS_FILE` | `role_scope: target_owner`인 액션을 켤 때 | 아래 「설정 파일」 |
 | `APPROVAL_SLACK_APP_ID` | 예 | 승인 앱의 `api_app_id` |
 | `APPROVAL_CALLER_KEYS_FILE`, `APPROVAL_CALLER_KEYS_ENV` | 하나 | 비밀값. `{"ontology":["<16진 64자>"],"runtime":["..."]}` |
 | `APPROVAL_PROPOSAL_API_URL` | 예 | `https://...` |
@@ -547,13 +546,12 @@ type Delivery interface {
 
 | 파일 | 모양 | 검사 |
 |---|---|---|
-| 액션 | 공유 벡터의 `defs`와 같은 배열: `[{"action","version","description","risk","revert_kind","revert_action","params":[{"name","type"}]}]` | `signature.NewActionDefs`. 비어 있으면 거부 |
-| 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"]}}` | 액션 파일과 액션 이름 집합이 같음. `min_approvals` 1~16, `risk: high`면 2 이상. 승인자는 `person:`으로 시작하고 서로 다르며 `min_approvals`명 이상 |
+| 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"],"skip_sign_rules":true}}` | 적은 액션만 켜짐. `min_approvals`는 정의의 `approvals`~16. `sign` 단계 규칙이 있으면 `skip_sign_rules`가 있어야 함. 승인자는 `person:`으로 시작하고 서로 다르며 `min_approvals`명 이상 |
 | 사용자 | `{"T0001/U0001":"person:alice"}` | 값은 `person:<id>` |
-| 소유 팀(#30) | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 키 형식, 팀은 `team:<slug>`, 소유 팀마다 구성원 한 명 이상. 이슈 액션이 있는데 파일이 없으면 시작하지 않음 |
+| 소유 팀(#30) | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 키 형식, 팀은 `team:<slug>`, 소유 팀마다 구성원 한 명 이상. `role_scope: target_owner`인 액션을 켰는데 파일이 없으면 시작하지 않음 |
 
 - 규칙, 사용자, 소유 팀 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 함. 승인 문서의 승인자 규칙과 같은 함수(`signature.CheckApproverName`)로 봄
-- 액션 파일은 `bot-guard`가 고정한 정의와 값이 같아야 함. 다르면 실행기가 `card_mismatch`로 거부함. 온톨로지 정의 파일에서 직접 읽는 일은 #13
+- 액션 정의는 설정 파일이 아니라 실행 파일에 넣은 `defs/actions.json`에서 읽음(#13). `bot-guard`와 같은 커밋에서 같은 방법으로 만들어 카드 해시가 같음
 - `ActionDetail.Params`는 정의의 파라미터 순서로 다시 놓음. JSON 객체의 순서를 원본이 지키지 않아도 문서의 키 순서가 정의와 같음. 정의에 없는 이름은 뒤에 붙여 `ErrCard`가 나게 둠
 
 ### 시작, 종료, 로그
@@ -634,7 +632,10 @@ type Delivery interface {
 | 원본 API 리다이렉트 거부 | `CheckRedirect` 삭제 | `TestProposal_DoesNotFollowRedirect` |
 | 경로 조작 ID 거부 | ID 형식 검사 삭제 | `TestProposals_RejectsBadID` |
 | 검증 없는 DB 접속 거부 | 접속 문자열 검사 삭제 | `TestConfig_RejectsUnverifiedDatabaseTLS` |
-| 위험도별 승인 수 하한 | `risk` 비교 삭제 | `TestRules_HighRiskNeedsTwo` |
+| 위험도별 승인 수 하한 | `risk` 비교 삭제 | `TestDefinitions_RejectsUnsupportedConditions` |
+| 정의보다 적은 승인 수 거부(#13) | `checkRules`에서 정의의 `approvals` 비교 삭제 | `TestRules_OnlyTightenDefinition`, `TestRules_HighRiskNeedsTwo` |
+| 정의의 기한 상한(#13) | 접수에서 `expires_in`으로 줄이지 않음 | `TestDefinitions_DecideApproval` |
+| 소유 팀을 모르는 액션의 승인 거부(#13) | `role_scope`를 보지 않음 | `TestDefinitions_DecideApproval` |
 | 권한이 넓은 비밀값 파일 거부 | 권한 검사 삭제 | `TestConfig_RejectsReadableSecretFile` |
 | 비밀값을 로그와 오류에 남기지 않음 | 오류에 읽은 값을 넣음 | `TestConfig_ErrorsHideSecrets`, `TestBinary_LogsHideSecretsAndContent` |
 | 설정 오타 거부 | 모르는 키 검사 삭제 | `TestConfig_RejectsUnknownKey` |

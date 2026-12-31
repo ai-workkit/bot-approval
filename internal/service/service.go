@@ -62,7 +62,7 @@ type Deps struct {
 	Source     approval.ProposalSource
 	Signer     *signature.Signer
 	Files      Files
-	Roles      approval.RoleChecker // nil이면 규칙 파일의 명단. 이슈 액션은 소유 팀도 본다
+	Roles      approval.RoleChecker // nil이면 규칙 파일의 명단. 정의가 정하면 소유 팀도 본다
 	Issues     IssueSource          // nil이면 close_issue를 승인할 수 없다
 	Recorder   approval.Recorder    // nil이면 기록하지 않음
 	AppID      string               // 승인 앱의 api_app_id
@@ -98,7 +98,7 @@ func New(d Deps) (http.Handler, error) {
 	if d.Recorder != nil {
 		gate.WithRecorder(d.Recorder)
 	}
-	roles := ownerRoles{next: d.Roles, owners: d.Files.Owners, issues: d.Issues, card: d.Signer.Card}
+	roles := ownerRoles{next: d.Roles, owners: d.Files.Owners, issues: d.Issues, card: d.Signer.Card, submission: d.Files.Submission}
 	for action, rule := range d.Files.Rules {
 		// 발급기가 있어 Run은 불리지 않는다. 실행은 승인 문서를 검증하는 쪽이 한다.
 		gate.Register(action, approval.Handler{Roles: roles, MinApprovals: rule.MinApprovals})
@@ -274,27 +274,30 @@ func (s *server) propose(r *http.Request, body []byte, e *entry) (int, any) {
 	if err != nil {
 		return fail(e, http.StatusUnprocessableEntity, codeInvalidProposal, err)
 	}
-	p.CardSHA256, p.Required = sum, s.Files.Rules[p.Action].MinApprovals
-	if existing {
-		// 접수 때 확정한 조건으로 같은 카드를 다시 만든다.
-		p.Required, p.ExpiresAt = rec.Proposal.Required, rec.Proposal.ExpiresAt
+	sub, ok := s.Files.Submission(p.Action, c.Action.Version)
+	if !ok {
+		return fail(e, http.StatusUnprocessableEntity, codeUnknownAction, nil)
 	}
-	msg, err := card.New(c, card.View{ProposalID: id, RequestedBy: p.RequestedBy, Required: p.Required, ExpiresAt: p.ExpiresAt})
-	switch {
-	case errors.Is(err, card.ErrTooLarge):
-		return fail(e, http.StatusUnprocessableEntity, codeCardTooLarge, err)
-	case err != nil:
-		return fail(e, http.StatusUnprocessableEntity, codeInvalidProposal, err)
+	if sub.BindSHA != bindNone {
+		return fail(e, http.StatusUnprocessableEntity, codeInvalidProposal, errors.New("정의가 요구하는 bound_sha가 없음"))
 	}
-	e.required = p.Required
-	created := proposalBody{ProposalID: id, CardSHA256: sum, Message: msg}
-
+	p.CardSHA256 = sum
 	if !existing {
-		err := s.gate.Propose(ctx, p)
+		p.Required = s.Files.Rules[p.Action].MinApprovals
+		// 원본의 기한이 정의보다 길면 줄인다. 승인 문서의 시각과 같은 초 단위다.
+		if limit := s.Now().Add(time.Duration(sub.ExpiresIn) * time.Second).Truncate(time.Second); p.ExpiresAt.After(limit) {
+			p.ExpiresAt = limit
+		}
+		msg, err := newMessage(c, p)
+		if err != nil {
+			return messageError(e, err)
+		}
+		e.required = p.Required
+		err = s.gate.Propose(ctx, p)
 		switch {
 		case err == nil:
 			e.outcome = "proposed"
-			return http.StatusCreated, created
+			return http.StatusCreated, proposalBody{ProposalID: id, CardSHA256: sum, Message: msg}
 		case errors.Is(err, approval.ErrDuplicateProposal): // 같은 접수가 겹침
 			if rec, err = s.store.Get(ctx, id); err != nil {
 				return storeError(e, err)
@@ -307,12 +310,29 @@ func (s *server) propose(r *http.Request, body []byte, e *entry) (int, any) {
 			return fail(e, http.StatusServiceUnavailable, codeStoreUnavailable, err)
 		}
 	}
-	e.approvals = len(rec.Approvers)
+	// 접수 때 확정한 조건으로 같은 카드를 다시 만든다.
+	p.Required, p.ExpiresAt = rec.Proposal.Required, rec.Proposal.ExpiresAt
+	msg, err := newMessage(c, p)
+	if err != nil {
+		return messageError(e, err)
+	}
+	e.approvals, e.required = len(rec.Approvers), p.Required
 	if rec.Claimed || rec.Rejected || !s.Now().Before(rec.Proposal.ExpiresAt) || rec.Proposal.CardSHA256 != sum {
 		return fail(e, http.StatusConflict, codeProposalConflict, nil)
 	}
 	e.outcome = "repeated"
-	return http.StatusOK, created
+	return http.StatusOK, proposalBody{ProposalID: id, CardSHA256: sum, Message: msg}
+}
+
+func newMessage(c signature.Card, p approval.Proposal) (card.Message, error) {
+	return card.New(c, card.View{ProposalID: p.ID, RequestedBy: p.RequestedBy, Required: p.Required, ExpiresAt: p.ExpiresAt})
+}
+
+func messageError(e *entry, err error) (int, any) {
+	if errors.Is(err, card.ErrTooLarge) {
+		return fail(e, http.StatusUnprocessableEntity, codeCardTooLarge, err)
+	}
+	return fail(e, http.StatusUnprocessableEntity, codeInvalidProposal, err)
 }
 
 // sourceError는 접수 중에 원본을 읽다 난 오류다.

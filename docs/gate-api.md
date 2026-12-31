@@ -61,7 +61,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 404 | `unknown_proposal` | 원본에 없음 |
 | 409 | `proposal_conflict` | 같은 ID가 있는데 내용이나 카드가 다름, 이미 선점·거절됨, 기한 지남 |
 | 422 | `invalid_proposal` | 원본 응답의 필드 누락·형식, 요청자 규칙 위반, `traceparent` 없음, 카드를 만들 수 없는 인자 |
-| 422 | `unknown_action` | 액션 파일에 `(action, version)`이 없음 |
+| 422 | `unknown_action` | 켜진 액션의 정의에 `(action, version)`이 없음 |
 | 422 | `bound_sha_unsupported` | `bound_sha`가 있음. 클릭 시점의 커밋을 다시 읽는 코드가 없음 |
 | 422 | `card_too_large`, `expired` | 카드가 Slack 상한을 넘음, 기한 지남 |
 | 503 | `proposal_unavailable`, `store_unavailable` | 원본이나 DB 오류. 다시 부르면 됨 |

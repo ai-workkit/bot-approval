@@ -32,7 +32,7 @@ func validEnv(t *testing.T) map[string]string {
 	return map[string]string{
 		"APPROVAL_LISTEN": "127.0.0.1:0", "APPROVAL_STORE": "sqlite", "APPROVAL_SQLITE_PATH": "a.db",
 		"APPROVAL_KEY_ID": "k1", "APPROVAL_SEED_ENV": "TEST_SEED", "APPROVAL_MAX_TTL_SECS": "3600",
-		"APPROVAL_ACTIONS_FILE": "a.json", "APPROVAL_RULES_FILE": "r.json", "APPROVAL_USERS_FILE": "u.json",
+		"APPROVAL_RULES_FILE": "r.json", "APPROVAL_USERS_FILE": "u.json",
 		"APPROVAL_SLACK_APP_ID": "A0001", "APPROVAL_CALLER_KEYS_ENV": "TEST_CALLERS",
 		"APPROVAL_PROPOSAL_API_URL":      "https://ontology",
 		"APPROVAL_PROPOSAL_API_KEY_FILE": writeFile(t, "key", hexKey("0e")+"\n", 0o600),

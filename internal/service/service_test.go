@@ -136,6 +136,11 @@ type fixture struct {
 
 func newFixture(t *testing.T, edit ...func(*Deps)) *fixture {
 	t.Helper()
+	return newFixtureWith(t, testFiles(t), edit...)
+}
+
+func newFixtureWith(t *testing.T, files Files, edit ...func(*Deps)) *fixture {
+	t.Helper()
 	states, err := sqlitestore.Open(filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +151,7 @@ func newFixture(t *testing.T, edit ...func(*Deps)) *fixture {
 		source:   &source{Contents: storetest.NewContents()},
 		store:    &faultStore{StateStore: states},
 		delivery: &delivery{got: make(chan struct{}, 8)},
-		files:    testFiles(t),
+		files:    files,
 		keys:     map[string]reqauth.Key{},
 		log:      &bytes.Buffer{},
 		now:      t0,

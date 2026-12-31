@@ -115,6 +115,9 @@ func TestOwnerRoles_CloseIssue(t *testing.T) {
 				next:   roleFunc(func(context.Context, approval.Proposal, string) error { return nil }),
 				owners: testFiles(t).Owners, issues: tc.source,
 				card: func(approval.Proposal) (signature.Card, error) { return c, nil },
+				submission: func(string, string) (Submission, bool) {
+					return Submission{RoleScope: scopeTargetOwner}, true
+				},
 			}
 			p := approval.Proposal{Action: "close_issue", Target: tc.id, CardSHA256: sum}
 			if err := roles.CheckApprover(context.Background(), p, "person:alice"); !errors.Is(err, tc.want) {
@@ -130,16 +133,16 @@ func TestLoadFiles_Owners(t *testing.T) {
 		if owners != "" {
 			path = writeFile(t, "o.json", owners, 0o600)
 		}
-		_, err := LoadFiles(writeFile(t, "a.json", actions, 0o600), writeFile(t, "r.json", rules, 0o600),
+		_, err := LoadFiles([]byte(actions), writeFile(t, "r.json", rules, 0o600),
 			writeFile(t, "u.json", usersJSON, 0o600), path)
 		return err
 	}
-	blockOnly := `[{"action":"block_ip","version":"0123456789abcdef","description":"차단","risk":"high","revert_kind":"expiry","revert_action":"","params":[]}]`
+	blockOnly := `[` + blockIPJSON + `]`
 	blockRules := `{"block_ip":{"min_approvals":2,"approvers":["person:alice","person:bob"]}}`
 	if err := read(blockOnly, blockRules, ""); err != nil {
 		t.Fatalf("이슈 액션이 없을 때: %v", err)
 	}
-	closeActions := swap(t, swap(t, blockOnly, "block_ip", "close_issue"), `"high"`, `"medium"`)
+	closeActions := swap(t, swap(t, swap(t, blockOnly, "block_ip", "close_issue"), `"high"`, `"medium"`), `"global"`, `"target_owner"`)
 	for name, c := range map[string][3]string{
 		"create_issue에 파일 없음": {actionsJSON, rulesJSON, ""},
 		"close_issue에 파일 없음":  {closeActions, swap(t, blockRules, "block_ip", "close_issue"), ""},
@@ -154,5 +157,40 @@ func TestLoadFiles_Owners(t *testing.T) {
 		if err := read(c[0], c[1], c[2]); err == nil {
 			t.Errorf("%s: 받음", name)
 		}
+	}
+}
+
+// 소유 팀을 찾는 방법을 정하지 않은 액션은 인자가 이슈 액션과 같은 모양이어도 승인되지 않는다.
+func TestOwnerRoles_UnsupportedActionHasNoOwner(t *testing.T) {
+	c := signature.Card{Action: signature.CardAction{Params: []signature.CardParam{
+		{Name: "tracker", Type: "enum", Value: signature.StringParam("tracker", "github")},
+		{Name: "container", Type: "string", Value: signature.StringParam("container", "ai-workkit/bot-guard")},
+	}}}
+	p := approval.Proposal{Action: "mute_alert", Target: "ai-workkit/bot-guard"}
+	r := ownerRoles{owners: testFiles(t).Owners}
+	if team, err := r.ownerTeam(context.Background(), p, c); !errors.Is(err, approval.ErrOwnerUnknown) {
+		t.Fatalf("%q %v", team, err)
+	}
+	p.Action = "create_issue"
+	if team, err := r.ownerTeam(context.Background(), p, c); err != nil || team != "team:devex" {
+		t.Fatalf("%q %v", team, err)
+	}
+}
+
+// 승인 조건을 모르는 버전은 global로 보지 않고 거부한다.
+func TestOwnerRoles_UnknownVersion(t *testing.T) {
+	c := signature.Card{Action: signature.CardAction{Version: "ffffffffffffffff"}}
+	sum, err := c.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := ownerRoles{
+		next:       roleFunc(func(context.Context, approval.Proposal, string) error { return nil }),
+		card:       func(approval.Proposal) (signature.Card, error) { return c, nil },
+		submission: testFiles(t).Submission,
+	}
+	p := approval.Proposal{Action: "block_ip", CardSHA256: sum}
+	if err := r.CheckApprover(context.Background(), p, "person:alice"); !errors.Is(err, signature.ErrActionDef) {
+		t.Fatalf("%v", err)
 	}
 }
