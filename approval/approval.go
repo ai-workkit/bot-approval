@@ -37,6 +37,9 @@ var (
 	ErrDuplicateProposal = errors.New("같은 ID의 제안이 이미 있음")
 	ErrInvalidProposal   = errors.New("제안 형식 오류")
 	ErrCardMismatch      = errors.New("승인한 카드와 제안의 카드가 다름")
+
+	ErrSignRule             = errors.New("서명 직전 규칙에 어긋남")
+	ErrSignCheckUnavailable = errors.New("서명 직전 규칙과 지금 커밋을 확인하지 못함")
 )
 
 // Proposal은 봇이 낸 변경 제안이다.
@@ -65,6 +68,10 @@ type Handler struct {
 	Roles     RoleChecker // 있으면 Approvers를 보지 않는다
 	Check     func(ctx context.Context, target string) error
 	Run       func(ctx context.Context, target string) error
+	// Recheck는 승인을 더하기 직전에 규칙을 다시 돌리고 대상의 지금 커밋을 읽는다. 있으면 부른 쪽이 넘긴 커밋을 보지 않는다.
+	// 규칙에 어긋나면 ErrSignRule, 확인하지 못하면 그 밖의 오류다. 둘 다 승인으로 세지 않고 제안은 그대로 둔다.
+	// 정책 승인은 부르지 않는다.
+	Recheck func(ctx context.Context, p Proposal) (currentSHA string, err error)
 	// MinApprovals는 이 행동에 필요한 최소 승인자 수다. 제안의 Required가 더 작으면 이 값으로 올린다.
 	MinApprovals int
 	// Policy면 사람은 승인도 거절도 하지 못하고 ApprovePolicy만 승인한다. PolicyAction 밖의 행동에는 효과가 없다.
@@ -164,12 +171,16 @@ func (g *Gate) Approve(ctx context.Context, id, approver, currentSHA string) (Re
 // cardSHA256은 누른 카드의 해시다.
 // 승인 수가 채워지면 그 자리에서 한 번 실행한다.
 //
-// 만료·SHA·카드 해시·요청자는 제안이 만들어진 뒤 바뀌지 않아 저장소 밖에서 본다.
+// 만료·SHA·카드 해시·요청자는 제안이 만들어진 뒤 바뀌지 않아 저장소 밖에서 본다. Recheck는 그 뒤, 승인을 더하기 직전에 부른다.
 // 선점·거절·중복 클릭은 바뀌는 값이라 AddApproval에서 저장소가 다시 본다.
 func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSHA256 string) (Result, error) {
 	h, rec, role, err := g.checkClick(ctx, id, approver, currentSHA, cardSHA256)
 	res := Result{Approvals: len(rec.Approvers), Required: rec.Proposal.Required}
 	if err != nil {
+		return res, err
+	}
+	if err := g.recheck(ctx, h, rec.Proposal); err != nil {
+		g.refuse(ctx, rec.Proposal, approver, res.Approvals, err)
 		return res, err
 	}
 	var sign signFunc
@@ -180,17 +191,13 @@ func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSH
 }
 
 // CheckCard는 같은 클릭을 ApproveCard가 받을지 보기만 한다. 승인으로 세지 않고, 거부하면 ApproveCard처럼 기록기에 알린다.
-// 통과해도 그 사이 상태가 바뀔 수 있어 ApproveCard가 처음부터 다시 본다.
+// Recheck는 부르지 않는다. 통과해도 승인된 것이 아니고 ApproveCard가 처음부터 다시 보며 Recheck도 부른다.
 func (g *Gate) CheckCard(ctx context.Context, id, approver, currentSHA, cardSHA256 string) (Record, error) {
 	_, rec, _, err := g.checkClick(ctx, id, approver, currentSHA, cardSHA256)
-	if err == nil && slices.Contains(rec.Approvers, approver) {
-		err = ErrDuplicateClick
-		g.refuse(ctx, rec.Proposal, approver, len(rec.Approvers), err)
-	}
 	return rec, err
 }
 
-// checkClick은 승인을 더하기 전의 검사다. 거부하면 기록기에 알린다.
+// checkClick은 Recheck를 뺀, 승인을 더하기 전의 검사다. 거부하면 기록기에 알린다.
 func (g *Gate) checkClick(ctx context.Context, id, approver, currentSHA, cardSHA256 string) (h Handler, rec Record, role string, err error) {
 	if rec, err = g.store.Get(ctx, id); err != nil {
 		return Handler{}, Record{}, "", err
@@ -200,15 +207,22 @@ func (g *Gate) checkClick(ctx context.Context, id, approver, currentSHA, cardSHA
 		g.refuse(ctx, p, approver, len(rec.Approvers), err)
 		return Handler{}, rec, "", err
 	}
+	h, ok := g.handler(p.Action)
+	if h.Recheck != nil {
+		currentSHA = p.BoundSHA // 받을 클릭인지 먼저 보고, 지금 커밋은 승인할 때 recheck가 읽어 견준다
+	}
 	if err := g.blocked(rec, approver, currentSHA, cardSHA256); err != nil {
 		return refuse(err)
 	}
-	h, ok := g.handler(p.Action)
 	if !ok {
 		return refuse(fmt.Errorf("%w: %s", ErrUnknownAction, p.Action))
 	}
 	if role, err = h.authorize(ctx, p, approver); err != nil {
 		return refuse(err)
+	}
+	// Recheck의 답이 중복이라는 이유를 가리지 않게 먼저 본다. 겹친 클릭은 AddApproval이 다시 거른다.
+	if slices.Contains(rec.Approvers, approver) {
+		return refuse(ErrDuplicateClick)
 	}
 	return h, rec, role, nil
 }
@@ -223,12 +237,35 @@ func (g *Gate) blocked(rec Record, approver, currentSHA, cardSHA256 string) erro
 		return ErrRejected
 	case !g.now().Before(p.ExpiresAt):
 		return ErrExpired
-	case p.BoundSHA != "" && p.BoundSHA != currentSHA:
+	case p.moved(currentSHA):
 		return fmt.Errorf("%w: 승인 대상 %s, 지금 %s", ErrSHAMismatch, p.BoundSHA, currentSHA)
 	case p.CardSHA256 != cardSHA256:
 		return ErrCardMismatch
 	case approver == p.RequestedBy:
 		return ErrSelfApproval
+	}
+	return nil
+}
+
+// moved는 묶은 커밋이 지금 커밋과 다른지다. 묶지 않은 제안은 늘 거짓이다.
+func (p Proposal) moved(currentSHA string) bool { return p.BoundSHA != "" && p.BoundSHA != currentSHA }
+
+// recheck는 Recheck를 부르고 그 커밋을 제안에 묶은 커밋과 견준다. Recheck가 없으면 통과한다.
+// 확인하는 동안 기한이 지났으면 ErrExpired다. 선점한 뒤에 알면 서명 실패로 끝난다.
+func (g *Gate) recheck(ctx context.Context, h Handler, p Proposal) error {
+	if h.Recheck == nil {
+		return nil
+	}
+	currentSHA, err := h.Recheck(ctx, p)
+	switch {
+	case errors.Is(err, ErrSignRule):
+		return err
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrSignCheckUnavailable, err)
+	case p.moved(currentSHA):
+		return fmt.Errorf("%w: 승인 대상 %s, 지금 %s", ErrSHAMismatch, p.BoundSHA, currentSHA)
+	case !g.now().Before(p.ExpiresAt):
+		return ErrExpired
 	}
 	return nil
 }
