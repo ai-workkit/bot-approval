@@ -96,7 +96,7 @@ func TestRestart_ClaimedButUnfinished(t *testing.T) {
 	if err := storetest.Join(t, s1, c).Create(ctx, prop("p1", 1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, claimed, err := s1.AddApproval(ctx, "p1", "lead-a", t0); err != nil || !claimed {
+	if _, claimed, err := s1.AddApproval(ctx, "p1", "lead-a", "", t0); err != nil || !claimed {
 		t.Fatalf("선점: %v %v", claimed, err)
 	}
 	if err := s1.Close(); err != nil { // Finish 없이 죽은 프로세스를 흉내 낸다
@@ -158,7 +158,7 @@ func TestTwoConnections_ClaimOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, claimed, err := stores[i%2].AddApproval(ctx, "p1", "lead-"+string(rune('a'+i)), t0)
+			_, claimed, err := stores[i%2].AddApproval(ctx, "p1", "lead-"+string(rune('a'+i)), "", t0)
 			if claimed {
 				claims.Add(1)
 			}
@@ -195,7 +195,7 @@ func TestSchema(t *testing.T) {
 	t.Run("새 파일", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "a.db")
 		open(t, path)
-		if v := userVersion(t, path); v != 3 {
+		if v := userVersion(t, path); v != 4 {
 			t.Fatalf("user_version %d", v)
 		}
 	})
@@ -283,7 +283,7 @@ func TestOpen_UpgradesVersion1(t *testing.T) {
 	if err != nil || rec.CardSHA256 != "" || len(rec.Approvers) != 1 {
 		t.Fatalf("기존 제안: %+v %v", rec, err)
 	}
-	if v := userVersion(t, path); v != 3 {
+	if v := userVersion(t, path); v != 4 {
 		t.Fatalf("user_version %d", v)
 	}
 	p := prop("p1", 1)
@@ -293,6 +293,32 @@ func TestOpen_UpgradesVersion1(t *testing.T) {
 	}
 	if got, err := open(t, path).Get(ctx, "p1"); err != nil || got.CardSHA256 != p.CardSHA256 {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// 판 3 파일의 승인은 역할이 빈 값으로 남고, 선점한 제안은 판을 올려도 다시 승인되지 않는다.
+func TestOpen_UpgradesVersion3(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	s := open(t, path)
+	if err := storetest.Join(t, s, storetest.NewContents()).Create(ctx, prop("p1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := s.AddApproval(ctx, "p1", "lead-a", "member", t0); err != nil || !claimed {
+		t.Fatalf("%v %v", claimed, err)
+	}
+	if _, err := s.db.Exec("ALTER TABLE approvals DROP COLUMN role_at_decision; PRAGMA user_version = 3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, path)
+	st, err := s.Get(ctx, "p1")
+	if err != nil || !slices.Equal(st.Approvers, []string{"lead-a"}) || !slices.Equal(st.Roles, []string{""}) || userVersion(t, path) != 4 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if _, _, err := s.AddApproval(ctx, "p1", "lead-b", "member", t0); !errors.Is(err, approval.ErrAlreadyExecuted) {
+		t.Fatalf("선점한 제안의 승인: %v", err)
 	}
 }
 
@@ -335,7 +361,7 @@ func TestOpen_UpgradesVersion2(t *testing.T) {
 	if err != nil || rec.ContentSHA256 != "" || len(rec.Approvers) != 1 {
 		t.Fatalf("기존 제안: %+v %v", rec, err)
 	}
-	if v := userVersion(t, path); v != 3 {
+	if v := userVersion(t, path); v != 4 {
 		t.Fatalf("user_version %d", v)
 	}
 	stateColumnsOnly(t, path)

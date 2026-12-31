@@ -124,6 +124,28 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 - 404가 아닌 오류와 형식 오류는 `role_unavailable`. 다시 시도하지 않음(요청 시간 제한 2초, 본문 256KiB 이하, 리다이렉트는 따라가지 않음)
 - ID는 `^issue:[A-Za-z0-9_=-]+$`. 다르면 부르지 않고 `owner_unknown`
 
+## 역할 확인 API
+
+클릭한 사람이 승인하거나 거절할 수 있는지 클릭마다 묻는다. 주소와 키는 제안 API와 같다. 형식의 원본은 `ai-workkit/ontology`의 `api/openapi.yaml`이다.
+
+`POST /v1/authz/role-check`
+
+```json
+{"subject":"person:alice","roles":["member"],"team":"team:devex"}
+```
+
+- `subject`는 사용자 파일이 정한 사람, `roles`는 액션 정의의 `approver_roles`, `team`은 `role_scope`가 `target_owner`일 때 대상의 소유 팀이고 아니면 빈 글자
+- 본문까지 서명함(`approval` 호출자)
+
+```json
+{"allowed":true,"role":"member"}
+```
+
+- 200이고 `allowed`가 참이며 `role`이 물어본 `roles`에 있을 때만 승인·거절을 받음
+- 200이고 `allowed`가 거짓, `role`이 빈 글자면 `not_allowed`
+- 그 밖은 모두 `role_unavailable`: 무응답, 200이 아닌 상태(404 포함), 빠진 필드, `null`, 중복 키, 두 필드가 어긋난 응답
+- 다시 시도하지 않음(요청 시간 제한 2초, 본문 256KiB 이하, 리다이렉트는 따라가지 않음). 답을 캐시하지 않음
+
 ## 승인 문서 전달
 
 - `APPROVAL_OUTBOX_DIR`에 `<제안 ID의 SHA-256 16진>.json`, 권한 0600. 내용은 봉투 바이트 그대로([approval-v2.md](approval-v2.md))

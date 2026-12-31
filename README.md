@@ -20,7 +20,7 @@
 
 ## 게이트가 지키는 것
 
-- 승인자 재확인: 카드를 만든 시점이 아니라 누른 시점에 허용 목록을 다시 본다.
+- 승인자 재확인: 카드를 만든 시점이 아니라 누른 시점에 역할을 다시 본다. `approval-gate`는 클릭마다 온톨로지에 묻고 답이 없으면 거부한다.
 - 자기 승인 금지: 제안을 요청한 사람은 승인할 수 없다.
 - 커밋 SHA 묶기: 승인은 제안이 만들어진 커밋에만 유효하다.
 - 만료: 기한이 지난 제안은 승인할 수 없다.
@@ -34,7 +34,6 @@
 - 온톨로지의 제안 API, 이슈 조회 API와 접수 호출. `approval-gate`의 읽기 쪽만 있고 형식은 [docs/gate-api.md](docs/gate-api.md)의 제안
 - 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
 - 컨테이너 이미지와 OCI 차트
-- 클릭 시점의 온톨로지 권한 확인(#14). 지금은 규칙 파일의 고정 명단이 승인자를 정하고 역할 회수는 재시작해야 반영됨
 - 서명 직전 검증 규칙(정의의 `stages`에 있는 `sign`) 실행, 파라미터의 필수 여부와 범위 확인(#13). 규칙이 있는 액션은 규칙 파일에 `skip_sign_rules`를 적어야 켜짐
 - `bind_sha`가 있는 액션(`open_pr`, `post_review_comment`, `promote_deploy`, `rollback_deploy`)의 승인(#13). 클릭 시점의 커밋을 읽을 곳이 없어 접수하지 않음
 - 이슈 밖의 `role_scope: target_owner` 액션(`mute_alert`, `unmute_alert`, `dismiss_review_comment` 등)의 승인(#13). 소유 팀을 찾을 곳이 없어 클릭을 `owner_unknown`으로 거부함
@@ -66,8 +65,8 @@ gate := approval.New(store, nil)
 
 Postgres는 여러 프로세스가 같은 상태를 쓸 때 고른다.
 
-- 표는 `migrations/`의 SQL을 마이그레이션 역할로 번호순으로 먼저 적용한다. 서비스는 DDL을 실행하지 않고, 표나 열(`0002_approval_card.sql`, `0003_approval_content_hash.sql`)이 없으면 `Open`이 실패한다
-- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다
+- 표는 `migrations/`의 SQL을 마이그레이션 역할로 번호순으로 먼저 적용한다. 서비스는 DDL을 실행하지 않고, 표나 열(`0002_approval_card.sql`, `0003_approval_content_hash.sql`, `0005_approval_role.sql`)이 없으면 `Open`이 실패한다
+- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다. `0005_approval_role.sql`은 승인자가 클릭할 때 가졌던 역할(`role_at_decision`) 열을 더한다
 - 열이나 표를 지우는 파일은 첫 SQL 앞에 `-- bot-migrate: contract after=<번호>`를 적는다. 없으면 배포 도구 `bot-migrate`가 적용을 거부한다([마이그레이션 계약](https://github.com/ai-workkit/bot-deploy/blob/main/docs/design/tasks/dp-migrate.md))
 - 서비스 역할에 필요한 권한
 
@@ -117,7 +116,7 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | `APPROVAL_OWNERS_FILE` | `role_scope: target_owner`인 액션을 켤 때 | 이슈 대상의 소유 팀 |
 | `APPROVAL_SLACK_APP_ID` | 예 | 승인 앱의 `api_app_id` |
 | `APPROVAL_CALLER_KEYS_FILE`, `_ENV` | 하나 | 비밀값. `{"ontology":["<16진 64자>"],"runtime":["<16진 64자>"]}` |
-| `APPROVAL_PROPOSAL_API_URL` | 예 | 온톨로지 API 주소. 제안과 `close_issue`의 이슈를 여기서 읽음. `https://...`(루프백만 `http`) |
+| `APPROVAL_PROPOSAL_API_URL` | 예 | 온톨로지 API 주소. 제안과 `close_issue`의 이슈를 읽고 승인자의 역할을 확인함. `https://...`(루프백만 `http`) |
 | `APPROVAL_PROPOSAL_API_KEY_FILE`, `_ENV` | 하나 | 비밀값. 16진 64자 |
 | `APPROVAL_PROPOSAL_API_CA_FILE` | 아니오 | PEM. 사내 CA |
 | `APPROVAL_OUTBOX_DIR` | 예 | 있는 폴더. 다른 사용자(other) 권한 없음 |
@@ -132,11 +131,11 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 
 | 파일 | 예 | 검사 |
 |---|---|---|
-| 규칙 | `{"create_issue":{"min_approvals":1,"approvers":["person:alice"],"skip_sign_rules":true}}` | 아래 「액션 정의」 |
+| 규칙 | `{"create_issue":{"min_approvals":1,"skip_sign_rules":true}}` | 아래 「액션 정의」 |
 | 사용자 | `{"T0001/U0001":"person:alice"}` | 값은 `person:<id>` |
-| 소유 팀 | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"},"team_members":{"team:devex":["person:alice"]}}` | 저장소는 `<소유자>/<저장소>`, Jira는 프로젝트 키, 팀은 `team:<slug>`. 소유 팀마다 `team_members`에 한 명 이상 |
+| 소유 팀 | `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex"}}` | 저장소는 `<소유자>/<저장소>`, Jira는 프로젝트 키, 팀은 `team:<slug>`. 팀의 구성원은 적지 않음 |
 
-규칙, 사용자, 소유 팀 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 한다. 승인 문서의 승인자 규칙([docs/approval-v2.md](docs/approval-v2.md))과 같고, 어긋나면 시작하지 않는다.
+사용자 파일의 `person:<id>`는 접두사까지 128바이트 이하이고 제어 문자와 쉼표가 없어야 한다. 승인 문서의 승인자 규칙([docs/approval-v2.md](docs/approval-v2.md))과 같고, 어긋나면 시작하지 않는다.
 
 ### 액션 정의
 
@@ -145,8 +144,8 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | 정의의 `submission` | 게이트가 하는 일 |
 |---|---|
 | `approvals` | 필요한 승인 수의 하한. 규칙 파일의 `min_approvals`로 올릴 수만 있음 |
-| `approver_roles` | 읽고 검사만 함. 역할 확인은 #14 |
-| `role_scope` | `target_owner`면 승인자가 대상의 소유 팀 구성원이어야 함 |
+| `approver_roles` | 클릭한 사람이 이 중 하나를 가져야 함. 사람 승인이 있는 정의에 비어 있으면 시작하지 않음 |
+| `role_scope` | `target_owner`면 대상의 소유 팀 안의 역할만 셈 |
 | `self_approval`, `distinct` | `forbid`, `true`만 받음. 게이트는 자기 승인과 같은 사람의 두 번째 승인을 늘 거부함 |
 | `bind_sha` | `none`이 아니면 접수하지 않음. 클릭 시점의 커밋을 읽는 코드가 없음 |
 | `expires_in` | 접수한 때부터의 기한 상한. 제안의 기한이 더 길면 줄임 |
@@ -162,15 +161,23 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 커밋 목록은 `bot-guard`의 `defs/ontology-commits.txt`와 같게 둔다. 다르면 실행기가 `unknown_action_type`으로 거부하는 문서를 낼 수 있다
 - `TestDefinitions_Pinned`의 표를 함께 고친다. CI는 `sh scripts/pins.sh --check`로 사본을 다시 만들어 견준다
 
+### 클릭 시점의 역할
+
+승인과 거절 클릭마다 온톨로지의 `POST /v1/authz/role-check`에 묻는다(`internal/proposalapi/role.go`). 답을 캐시하지 않으므로 역할을 회수하면 다음 클릭부터 거부된다.
+
+- 묻는 값: 클릭한 사람, 정의의 `approver_roles`, 소유 팀(`role_scope: target_owner`일 때). 요청과 응답 형식은 [docs/gate-api.md](docs/gate-api.md) 「역할 확인 API」
+- 200이고 `allowed`가 참이며 `role`이 물어본 역할일 때만 받는다. `allowed`가 거짓이면 `not_allowed`, 무응답과 그 밖의 응답은 `role_unavailable`이고 승인도 거절도 되지 않는다. 다시 누를 수 있다
+- 확인한 역할은 승인자와 함께 저장하고(`role_at_decision`), 승인과 거절의 실행 기록에 `bot.role_at_decision`으로 남긴다. 거절의 역할은 실행 기록에만 있다
+
 ### 이슈 대상의 소유 팀
 
-이슈 액션(`create_issue`, `close_issue`)은 규칙 파일의 `approvers`이면서 대상의 소유 팀 구성원인 사람만 승인하거나 거절한다.
+이슈 액션(`create_issue`, `close_issue`)은 대상의 소유 팀에서 `approver_roles`를 가진 사람만 승인하거나 거절한다.
 
 - 소유 팀을 찾는 순서는 `ai-workkit/ontology`의 `docs/design/domain-ontology.md` 「Issue의 소유 팀」을 따른다. `jira_project_owners`는 그 문서의 `config.jira_project_owners`다
 - 어느 단계든 값이 없으면 `owner_unknown`으로 거부한다. 저장소 이름은 대소문자까지 같아야 한다
 - `close_issue`는 클릭할 때마다 온톨로지에서 `Issue` 객체를 읽어 소유 팀을 찾는다(`internal/proposalapi`). 주소, 키, CA는 제안 API와 같은 설정을 쓰고 형식은 [docs/gate-api.md](docs/gate-api.md) 「이슈 조회 API 응답 형식」이다
 - 온톨로지에 없는 이슈는 `owner_unknown`으로 거부한다. 응답이 없거나 형식이 틀리거나 신선도 목표를 넘긴(`stale`) 이슈는 `role_unavailable`이고 다시 누를 수 있다
-- `repo_owned_by`와 `team_members`는 온톨로지 권한 API(#14)가 생기기 전까지 쓰는 사본이다. CODEOWNERS나 팀이 바뀌면 파일을 고치고 재시작한다
+- `repo_owned_by`는 온톨로지에서 저장소의 소유 팀을 읽는 API가 생기기 전까지 쓰는 사본이다. CODEOWNERS가 바뀌면 파일을 고치고 재시작한다. 팀의 구성원이 바뀌는 것은 온톨로지가 안다
 
 ## IP 차단
 
@@ -246,13 +253,14 @@ gate.Register("block_ip", h)
 | 사건(`bot.event`) | 언제 | `bot.approval_status` | 그 밖 |
 |---|---|---|---|
 | `proposed` | `Propose` 성공 | `pending` | `bot.trigger=bot` |
-| `approval` | 승인 기록(수 모자람, 실행 직전 포함) | `pending` | `bot.approved_by` |
+| `approval` | 승인 기록(수 모자람, 실행 직전 포함) | `pending` | `bot.approved_by`, `bot.role_at_decision` |
 | `executed` | 선점 뒤 `Check`·`Run` 성공 | `approved` | `bot.approved_by` |
 | `signed` | 선점 뒤 승인 문서 서명 성공(`WithIssuer`) | `approved` | `bot.approved_by` |
 | `failed` | 선점 뒤 `Check`, `Run` 또는 서명 실패 | `approved` | `bot.execution_status=failure`, `bot.category=run_failed`, `invalid_arguments` 또는 `sign_failed` |
-| `rejected` | `Reject` 성공 | `rejected` | |
+| `rejected` | `Reject` 성공 | `rejected` | `bot.role_at_decision` |
 | `refused` | 게이트 검사 거부 | 만료면 `expired`, 그 밖 `pending` | `bot.category=refused`, `bot.refusal=<코드>` |
 
+- `bot.role_at_decision`은 `Handler.Roles`가 확인한 역할이다. `Approvers`만 쓰는 핸들러의 사건에는 없다
 - 없는 제안에 대한 클릭은 붙일 trace가 없어 기록하지 않는다
 - 거부는 `bot.execution_status=success`다. 게이트가 정해진 대로 거부한 정상 처리이고 거부 수는 `bot.refusal`로 센다
 - 거부 코드: `self_approval`, `not_allowed`, `owner_unknown`, `sha_mismatch`, `duplicate_click`, `already_executed`, `rejected`, `card_mismatch`, `role_unavailable`, `other`. 오류 문구에는 SHA 같은 값이 섞이므로 코드만 남긴다

@@ -28,7 +28,7 @@ func Open(ctx context.Context, connString string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := pool.Exec(ctx, "SELECT p.card_sha256, p.content_sha256 FROM approval_proposals p, approval_approvers LIMIT 0"); err != nil {
+	if _, err := pool.Exec(ctx, "SELECT p.card_sha256, p.content_sha256, a.role_at_decision FROM approval_proposals p, approval_approvers a LIMIT 0"); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("제안 표를 읽을 수 없음(연결과 migrations 적용 확인): %w", err)
 	}
@@ -76,9 +76,10 @@ func (s *Store) Get(ctx context.Context, id string) (approval.State, error) {
 	var expires int64
 	err := s.pool.QueryRow(ctx, `SELECT id, expires_at, required, card_sha256, content_sha256,
 rejected_by, rejected_at <> 0, claimed_at <> 0, finished_at <> 0, run_err,
-ARRAY(SELECT approver FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq)
+ARRAY(SELECT approver FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq),
+ARRAY(SELECT role_at_decision FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq)
 FROM approval_proposals p WHERE id=$1`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA256, &st.ContentSHA256,
-		&st.RejectedBy, &st.Rejected, &st.Claimed, &st.Finished, &st.RunErr, &st.Approvers)
+		&st.RejectedBy, &st.Rejected, &st.Claimed, &st.Finished, &st.RunErr, &st.Approvers, &st.Roles)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return approval.State{}, approval.ErrUnknownProposal
 	}
@@ -89,7 +90,7 @@ FROM approval_proposals p WHERE id=$1`, id).Scan(&st.ID, &expires, &st.Required,
 	return st, nil
 }
 
-func (s *Store) AddApproval(ctx context.Context, id, approver string, at time.Time) (int, bool, error) {
+func (s *Store) AddApproval(ctx context.Context, id, approver, role string, at time.Time) (int, bool, error) {
 	var approvals int
 	var claim bool
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -106,8 +107,8 @@ func (s *Store) AddApproval(ctx context.Context, id, approver string, at time.Ti
 		case rejected:
 			return approval.ErrRejected
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO approval_approvers (proposal_id, approver, approved_at, seq)
-VALUES ($1,$2,$3,$4) ON CONFLICT (proposal_id, approver) DO NOTHING`, id, approver, at.UnixNano(), approvals+1)
+		tag, err := tx.Exec(ctx, `INSERT INTO approval_approvers (proposal_id, approver, approved_at, seq, role_at_decision)
+VALUES ($1,$2,$3,$4,$5) ON CONFLICT (proposal_id, approver) DO NOTHING`, id, approver, at.UnixNano(), approvals+1, role)
 		if err != nil {
 			return err
 		}

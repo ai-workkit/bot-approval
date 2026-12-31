@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 )
 
 type roleFunc func(p Proposal, approver string) error
 
-func (f roleFunc) CheckApprover(_ context.Context, p Proposal, approver string) error {
-	return f(p, approver)
+func (f roleFunc) CheckApprover(_ context.Context, p Proposal, approver string) (string, error) {
+	return "role-1", f(p, approver)
 }
 
 // roleGate는 Roles를 단 핸들러 하나로 제안 p1을 접수한다. Approvers는 모두 거부하거나 모두 허용하게 바꿔 끼운다.
@@ -56,6 +57,28 @@ func TestApprove_RoleCheckerDecides(t *testing.T) {
 	if res, err := g.Approve(ctx, "p1", "lead-a", ""); err != nil || !res.Executed || *runs != 1 {
 		t.Fatalf("%+v %v runs=%d", res, err, *runs)
 	}
+	got, err := g.store.Get(ctx, "p1")
+	if err != nil || !slices.Equal(got.Roles, []string{"role-1"}) {
+		t.Fatalf("저장한 역할 %q %v", got.Roles, err)
+	}
+	wantRole(t, rec, EventApproval)
+}
+
+// wantRole은 kind 사건에 클릭 시점의 역할이 있는지 본다.
+func wantRole(t *testing.T, rec *fakeRecorder, kind EventKind) {
+	t.Helper()
+	i := slices.IndexFunc(rec.events, func(e Event) bool { return e.Kind == kind })
+	if i < 0 || rec.events[i].Role != "role-1" {
+		t.Fatalf("%s 사건의 역할이 없음: %+v", kind, rec.events)
+	}
+}
+
+func TestReject_RecordsRole(t *testing.T) {
+	g, rec, _ := roleGate(t, roleFunc(func(Proposal, string) error { return nil }), nil)
+	if err := g.Reject(ctx, "p1", "lead-a"); err != nil {
+		t.Fatal(err)
+	}
+	wantRole(t, rec, EventRejected)
 }
 
 func TestApprove_RoleCheckerDownRefuses(t *testing.T) {

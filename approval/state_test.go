@@ -189,7 +189,7 @@ var errCommit = errors.New("커밋 실패")
 // claimedWithError는 AddApproval이 선점했다고 하면서 오류를 함께 돌려주는 저장소다.
 type claimedWithError struct{ approval.Store }
 
-func (claimedWithError) AddApproval(context.Context, string, string, time.Time) (int, bool, error) {
+func (claimedWithError) AddApproval(context.Context, string, string, string, time.Time) (int, bool, error) {
 	return 1, true, errCommit
 }
 

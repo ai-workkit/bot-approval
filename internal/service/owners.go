@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 
 	"github.com/ai-workkit/bot-approval/approval"
 	"github.com/ai-workkit/bot-approval/signature"
@@ -27,11 +26,10 @@ var (
 	teamRE        = regexp.MustCompile(`^team:[A-Za-z0-9._-]+$`)
 )
 
-// Owners는 소유 팀 파일이다. 없는 저장소, 프로젝트, 팀의 제안은 승인되지 않는다.
+// Owners는 소유 팀 파일이다. 없는 저장소와 프로젝트의 제안은 승인되지 않는다. 팀의 구성원은 RoleSource가 안다.
 type Owners struct {
-	JiraProjects map[string]string   `json:"jira_project_owners"` // 프로젝트 키 → 팀
-	Repos        map[string]string   `json:"repo_owned_by"`       // <소유자>/<저장소> → 팀
-	Members      map[string][]string `json:"team_members"`        // 팀 → 사람 ID
+	JiraProjects map[string]string `json:"jira_project_owners"` // 프로젝트 키 → 팀
+	Repos        map[string]string `json:"repo_owned_by"`       // <소유자>/<저장소> → 팀
 }
 
 func (o Owners) check() error {
@@ -47,18 +45,8 @@ func (o Owners) check() error {
 			if !table.key.MatchString(key) {
 				return fmt.Errorf("%s의 키 %q 형식 오류", table.name, key)
 			}
-			if len(o.Members[team]) == 0 {
-				return fmt.Errorf("%s의 %q가 가리키는 팀 %q의 구성원이 team_members에 없음", table.name, key, team)
-			}
-		}
-	}
-	for team, members := range o.Members {
-		if !teamRE.MatchString(team) {
-			return fmt.Errorf("team_members의 키 %q는 team:<slug>여야 함", team)
-		}
-		for _, who := range members {
-			if err := checkPerson(who); err != nil {
-				return fmt.Errorf("team_members %q의 값 %w", team, err)
+			if !teamRE.MatchString(team) {
+				return fmt.Errorf("%s %q의 값 %q는 team:<slug>여야 함", table.name, key, team)
 			}
 		}
 	}
@@ -77,42 +65,48 @@ type IssueSource interface {
 	Issue(ctx context.Context, id string) (Issue, error)
 }
 
-// ownerRoles는 정의의 role_scope가 target_owner이면 next가 허용한 승인자가 대상의 소유 팀 구성원인지도 본다.
-type ownerRoles struct {
-	next       approval.RoleChecker
+// RoleSource는 사람이 역할을 가졌는지 부를 때마다 확인한다. team이 있으면 그 팀 안의 역할만 센다.
+// roles에서 처음으로 가진 역할을 돌려주고, 없으면 빈 값이다. 확인하지 못하면 오류다.
+type RoleSource interface {
+	Role(ctx context.Context, subject string, roles []string, team string) (string, error)
+}
+
+// definitionRoles는 정의의 approver_roles와 role_scope로 승인 권한을 판단한다.
+type definitionRoles struct {
+	roles      RoleSource
 	owners     Owners
 	issues     IssueSource // nil이면 close_issue의 소유 팀을 찾지 못한다
 	card       func(approval.Proposal) (signature.Card, error)
 	submission func(action, version string) (Submission, bool)
 }
 
-func (r ownerRoles) CheckApprover(ctx context.Context, p approval.Proposal, approver string) error {
-	if err := r.next.CheckApprover(ctx, p, approver); err != nil {
-		return err
-	}
+func (r definitionRoles) CheckApprover(ctx context.Context, p approval.Proposal, approver string) (string, error) {
 	c, err := r.shownCard(p)
 	if err != nil {
-		return err
+		return "", err
 	}
 	sub, ok := r.submission(p.Action, c.Action.Version)
 	if !ok {
-		return fmt.Errorf("%w: %q 버전 %q의 승인 조건 없음", signature.ErrActionDef, p.Action, c.Action.Version)
+		return "", fmt.Errorf("%w: %q 버전 %q의 승인 조건 없음", signature.ErrActionDef, p.Action, c.Action.Version)
 	}
-	if sub.RoleScope != scopeTargetOwner {
-		return nil
+	var team string
+	if sub.RoleScope == scopeTargetOwner {
+		if team, err = r.ownerTeam(ctx, p, c); err != nil {
+			return "", err
+		}
 	}
-	team, err := r.ownerTeam(ctx, p, c)
+	role, err := r.roles.Role(ctx, approver, sub.ApproverRoles, team)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !slices.Contains(r.owners.Members[team], approver) {
-		return approval.ErrNotAllowed
+	if role == "" {
+		return "", approval.ErrNotAllowed
 	}
-	return nil
+	return role, nil
 }
 
 // ownerTeam은 대상의 소유 팀이다. 찾을 방법이 없는 액션이거나 어느 단계든 값이 없으면 approval.ErrOwnerUnknown이다.
-func (r ownerRoles) ownerTeam(ctx context.Context, p approval.Proposal, c signature.Card) (string, error) {
+func (r definitionRoles) ownerTeam(ctx context.Context, p approval.Proposal, c signature.Card) (string, error) {
 	params := stringParams(c)
 	switch p.Action {
 	case actionCreateIssue:
@@ -134,7 +128,7 @@ func (r ownerRoles) ownerTeam(ctx context.Context, p approval.Proposal, c signat
 	return "", approval.ErrOwnerUnknown
 }
 
-func (r ownerRoles) closeOwner(ctx context.Context, target string, params map[string]string) (string, error) {
+func (r definitionRoles) closeOwner(ctx context.Context, target string, params map[string]string) (string, error) {
 	if r.issues == nil || params["issue"] != target {
 		return "", approval.ErrOwnerUnknown
 	}
@@ -162,7 +156,7 @@ func lookup(owners map[string]string, key string) (string, error) {
 }
 
 // shownCard는 승인자가 본 카드다. 지금 읽은 인자가 카드와 다르면 ErrProposalChanged다.
-func (r ownerRoles) shownCard(p approval.Proposal) (signature.Card, error) {
+func (r definitionRoles) shownCard(p approval.Proposal) (signature.Card, error) {
 	c, err := r.card(p)
 	if err != nil {
 		return signature.Card{}, err

@@ -15,7 +15,7 @@ import (
 	"github.com/ai-workkit/bot-approval/approval"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 const schema = `
 CREATE TABLE IF NOT EXISTS proposals (
@@ -36,9 +36,10 @@ CREATE TABLE IF NOT EXISTS approvals (
     approver    TEXT    NOT NULL,
     approved_at INTEGER NOT NULL,
     seq         INTEGER NOT NULL,
+    role_at_decision TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (proposal_id, approver)
 );
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 `
 
 // upgradeV1은 판 1 파일에 카드 해시 열을 더한다. 그 전에 만든 제안은 해시가 비어 있어 서명되지 않는다.
@@ -57,6 +58,12 @@ ALTER TABLE proposals DROP COLUMN requested_by;
 ALTER TABLE proposals DROP COLUMN bound_sha;
 ALTER TABLE proposals DROP COLUMN trace_parent;
 PRAGMA user_version = 3;
+`
+
+// upgradeV3는 판 3 파일에 승인자의 클릭 시점 역할 열을 더한다. 그 전의 승인은 빈 값이다.
+const upgradeV3 = `
+ALTER TABLE approvals ADD COLUMN role_at_decision TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 4;
 `
 
 // Store는 SQLite 파일에 승인 상태를 둔다. 제안 내용은 담지 않는다.
@@ -100,11 +107,15 @@ func (s *Store) prepare(ctx context.Context) error {
 			return err
 		}
 	case 1:
-		if _, err := tx.ExecContext(ctx, upgradeV1+upgradeV2); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV1+upgradeV2+upgradeV3); err != nil {
 			return err
 		}
 	case 2:
-		if _, err := tx.ExecContext(ctx, upgradeV2); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV2+upgradeV3); err != nil {
+			return err
+		}
+	case 3:
+		if _, err := tx.ExecContext(ctx, upgradeV3); err != nil {
 			return err
 		}
 	case schemaVersion:
@@ -171,17 +182,17 @@ FROM proposals WHERE id=?`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA
 		st.Claimed = claimedAt != 0
 		st.Finished = finishedAt != 0
 
-		rows, err := tx.QueryContext(ctx, "SELECT approver FROM approvals WHERE proposal_id=? ORDER BY seq", id)
+		rows, err := tx.QueryContext(ctx, "SELECT approver, role_at_decision FROM approvals WHERE proposal_id=? ORDER BY seq", id)
 		if err != nil {
 			return err
 		}
 		defer rows.Close() //nolint:errcheck // rows.Err가 반복 중 오류를 돌려줌
 		for rows.Next() {
-			var who string
-			if err := rows.Scan(&who); err != nil {
+			var who, role string
+			if err := rows.Scan(&who, &role); err != nil {
 				return err
 			}
-			st.Approvers = append(st.Approvers, who)
+			st.Approvers, st.Roles = append(st.Approvers, who), append(st.Roles, role)
 		}
 		return rows.Err()
 	})
@@ -191,7 +202,7 @@ FROM proposals WHERE id=?`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA
 	return st, nil
 }
 
-func (s *Store) AddApproval(ctx context.Context, id, approver string, at time.Time) (int, bool, error) {
+func (s *Store) AddApproval(ctx context.Context, id, approver, role string, at time.Time) (int, bool, error) {
 	var approvals int
 	var claimed bool
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -223,8 +234,8 @@ func (s *Store) AddApproval(ctx context.Context, id, approver string, at time.Ti
 			return err
 		}
 		approvals++
-		if _, err := tx.ExecContext(ctx, "INSERT INTO approvals (proposal_id, approver, approved_at, seq) VALUES (?,?,?,?)",
-			id, approver, at.UnixNano(), approvals); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO approvals (proposal_id, approver, approved_at, seq, role_at_decision) VALUES (?,?,?,?,?)",
+			id, approver, at.UnixNano(), approvals, role); err != nil {
 			return err
 		}
 		if approvals < required {

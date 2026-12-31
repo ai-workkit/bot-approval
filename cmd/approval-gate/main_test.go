@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,11 +39,9 @@ const (
 	createVersion = "6aa4853a8d67f1db"
 	closeVersion  = "4f39ec8b744ccb03"
 
-	rulesJSON = `{"create_issue":{"min_approvals":2,"skip_sign_rules":true,"approvers":["person:alice","person:bob","person:carol","person:dave"]},` +
-		`"close_issue":{"min_approvals":2,"approvers":["person:alice","person:bob","person:carol","person:dave"]}}`
+	rulesJSON  = `{"create_issue":{"min_approvals":2,"skip_sign_rules":true},"close_issue":{"min_approvals":2}}`
 	usersJSON  = `{"T0001/U0001":"person:alice","T0001/U0002":"person:bob","T0001/U0003":"person:carol","T0001/U0004":"person:dave"}`
-	ownersJSON = `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex","ai-workkit/other":"team:other"},` +
-		`"team_members":{"team:devex":["person:alice","person:bob","person:carol","person:dave"],"team:other":["person:dave"]}}`
+	ownersJSON = `{"jira_project_owners":{"PROJ":"team:devex"},"repo_owned_by":{"ai-workkit/bot-guard":"team:devex","ai-workkit/other":"team:other"}}`
 
 	reasonMark = "reason-mark-7f3a"
 	paramMark  = "param-mark-91c2"
@@ -60,7 +59,9 @@ type harness struct {
 	expires   int64
 	mu        sync.Mutex
 	reason    string
-	badOrigin error // 원본이 받은 요청의 서명 오류
+	badOrigin error               // 원본이 받은 요청의 서명 오류
+	members   map[string][]string // 팀 → 구성원. 가짜 역할 확인 API가 씀
+	rolesDown bool
 	traces    atomic.Int32
 }
 
@@ -85,7 +86,10 @@ func build(t *testing.T) string {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, bin: build(t), keys: map[string]reqauth.Key{}, expires: time.Now().Add(time.Hour).Unix(), reason: reasonMark}
+	h := &harness{t: t, bin: build(t), keys: map[string]reqauth.Key{}, expires: time.Now().Add(time.Hour).Unix(), reason: reasonMark,
+		members: map[string][]string{
+			"team:devex": {"person:alice", "person:bob", "person:carol", "person:dave"}, "team:other": {"person:dave"},
+		}}
 	dir := t.TempDir()
 	write := func(name, body string) string {
 		path := filepath.Join(dir, name)
@@ -164,14 +168,47 @@ var originIssues = map[string]string{
 	"stale": `{"id":"issue:stale","tracker":"github","key":"ai-workkit/bot-guard#2","repo":"ai-workkit/bot-guard","stale":true}`,
 }
 
-// serveOrigin은 가짜 제안 API와 이슈 조회 API다. 인자는 정의와 다른 순서로 준다.
+// serveRoleCheck는 ontology의 POST /v1/authz/role-check처럼 답한다. member만 안다.
+func (h *harness) serveRoleCheck(w http.ResponseWriter, body []byte) {
+	var ask struct {
+		Subject string   `json:"subject"`
+		Roles   []string `json:"roles"`
+		Team    string   `json:"team"`
+	}
+	switch err := json.Unmarshal(body, &ask, json.RejectUnknownMembers(true)); {
+	case h.rolesDown:
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"code":"role_unavailable"}`)
+	case err != nil || len(ask.Roles) == 0 || ask.Team == "":
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"code":"bad_request"}`)
+	case slices.Contains(ask.Roles, "member") && slices.Contains(h.members[ask.Team], ask.Subject):
+		_, _ = io.WriteString(w, `{"allowed":true,"role":"member"}`)
+	default:
+		_, _ = io.WriteString(w, `{"allowed":false,"role":""}`)
+	}
+}
+
+// setRoles는 역할 확인 API의 상태를 바꾼다.
+func (h *harness) setRoles(down bool, devex ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.rolesDown, h.members["team:devex"] = down, devex
+}
+
+// serveOrigin은 가짜 제안 API, 이슈 조회 API, 역할 확인 API다. 인자는 정의와 다른 순서로 준다.
 func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	caller, err := reqauth.Verify(map[string][]reqauth.Key{"approval": {h.keys["approval"]}}, r, nil, time.Now())
-	if err != nil || caller != "approval" {
+	body, readErr := io.ReadAll(r.Body)
+	caller, err := reqauth.Verify(map[string][]reqauth.Key{"approval": {h.keys["approval"]}}, r, body, time.Now())
+	if err = errors.Join(readErr, err); err != nil || caller != "approval" {
 		h.badOrigin = errors.Join(h.badOrigin, err)
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/authz/role-check" {
+		h.serveRoleCheck(w, body)
 		return
 	}
 	if name, ok := strings.CutPrefix(r.URL.Path, "/v1/issues/issue:"); ok && originIssues[name] != "" {
@@ -498,6 +535,37 @@ func TestBinary_CloseIssue(t *testing.T) {
 	}
 }
 
+// 역할은 클릭할 때마다 온톨로지에 묻는다. 회수한 역할과 무응답은 재시작 없이 바로 거부된다.
+func TestBinary_RoleCheck(t *testing.T) {
+	h := newHarness(t)
+	p := h.start(h.env)
+	code, body := p.propose()
+	if code != 201 {
+		t.Fatalf("접수 %d %s\n%s", code, body, p.log)
+	}
+	value := buttonValue(t, body)
+	code, body = p.approve(alice, value)
+	want(t, code, body, 200, `{"outcome":"recorded","code":"","approvals":1,"required":2}`)
+
+	h.setRoles(false, "person:alice")
+	code, body = p.approve(bob, value)
+	want(t, code, body, 200, `{"outcome":"refused","code":"not_allowed","approvals":1,"required":2}`)
+	h.setRoles(true, "person:alice", "person:bob")
+	code, body = p.approve(bob, value)
+	want(t, code, body, 503, `{"code":"role_unavailable"}`)
+	if n := len(documents(t, h.outbox)); n != 0 {
+		t.Fatalf("문서 %d개", n)
+	}
+
+	h.setRoles(false, "person:alice", "person:bob")
+	code, body = p.approve(bob, value)
+	want(t, code, body, 200, `{"outcome":"signed","code":"","approvals":2,"required":2}`)
+	p.stop()
+	if h.badOrigin != nil {
+		t.Fatalf("온톨로지 요청 서명: %v", h.badOrigin)
+	}
+}
+
 func TestBinary_LogsHideSecretsAndContent(t *testing.T) {
 	h := newHarness(t)
 	log := flow(t, h)
@@ -525,8 +593,8 @@ func TestBinary_LogsHideSecretsAndContent(t *testing.T) {
 
 func TestBinary_ExitCodes(t *testing.T) {
 	h := newHarness(t)
-	commaRules := filepath.Join(t.TempDir(), "rules.json")
-	if err := os.WriteFile(commaRules, []byte(strings.Replace(rulesJSON, "person:alice", "person:kim,lee", 1)), 0o600); err != nil {
+	commaUsers := filepath.Join(t.TempDir(), "users.json")
+	if err := os.WriteFile(commaUsers, []byte(strings.Replace(usersJSON, "person:alice", "person:kim,lee", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct {
@@ -535,7 +603,7 @@ func TestBinary_ExitCodes(t *testing.T) {
 	}{
 		"설정 오류":      {"APPROVAL_STORE", "memory", 2},
 		"설정 파일 오류":   {"APPROVAL_RULES_FILE", "/nonexistent", 2},
-		"쉼표가 든 승인자":  {"APPROVAL_RULES_FILE", commaRules, 2},
+		"쉼표가 든 승인자":  {"APPROVAL_USERS_FILE", commaUsers, 2},
 		"소유 팀 파일 없음": {"APPROVAL_OWNERS_FILE", "", 2},
 		"평문 원본 주소":   {"APPROVAL_PROPOSAL_API_URL", "http://ontology.internal", 2},
 		"저장소 열기 실패":  {"APPROVAL_SQLITE_PATH", "/nonexistent/a.db", 1},

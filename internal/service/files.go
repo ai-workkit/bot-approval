@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -17,8 +16,7 @@ const personPrefix = "person:"
 
 // Rule은 켤 액션 하나의 설정이다. 정의의 승인 조건을 조일 수만 있다.
 type Rule struct {
-	MinApprovals int      `json:"min_approvals"` // 정의의 approvals 이상
-	Approvers    []string `json:"approvers"`
+	MinApprovals int `json:"min_approvals"` // 정의의 approvals 이상
 	// SkipSignRules는 정의의 sign 단계 규칙을 돌리지 않고 승인받는다는 표시다. 규칙이 있는 액션은 이 표시 없이 켜지지 않는다.
 	SkipSignRules bool `json:"skip_sign_rules"`
 }
@@ -126,31 +124,11 @@ func checkRules(rules map[string]Rule, defs []definition) error {
 			return fmt.Errorf("정의에 없는 %q의 규칙", action)
 		case r.MinApprovals < approvals || r.MinApprovals > maxApprovals:
 			return fmt.Errorf("%q의 min_approvals는 정의의 approvals부터라 %d~%d", action, approvals, maxApprovals)
-		case len(r.Approvers) < r.MinApprovals:
-			return fmt.Errorf("%q의 approvers가 min_approvals보다 적음", action)
 		case len(signRules) > 0 && !r.SkipSignRules:
 			return fmt.Errorf("%q의 sign 단계 규칙 %q를 돌리는 코드가 없음. 규칙 없이 승인받으려면 skip_sign_rules를 적음", action, signRules)
 		case len(signRules) == 0 && r.SkipSignRules:
 			return fmt.Errorf("%q에는 skip_sign_rules로 건너뛸 규칙이 없음", action)
 		}
-		for i, who := range r.Approvers {
-			if err := checkPerson(who); err != nil {
-				return fmt.Errorf("%q의 approvers %w", action, err)
-			}
-			if slices.Contains(r.Approvers[:i], who) {
-				return fmt.Errorf("%q의 approvers에 %q가 두 번 있음", action, who)
-			}
-		}
-	}
-	return nil
-}
-
-// fileRoles는 규칙 파일의 명단으로 승인 권한을 판단한다.
-type fileRoles map[string]Rule
-
-func (f fileRoles) CheckApprover(_ context.Context, p approval.Proposal, approver string) error {
-	if !slices.Contains(f[p.Action].Approvers, approver) {
-		return approval.ErrNotAllowed
 	}
 	return nil
 }
