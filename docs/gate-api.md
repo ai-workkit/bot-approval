@@ -21,6 +21,7 @@ Go에서는 `reqauth.Sign(request, body, caller, key, time.Now())`.
 - 시각은 서버 시각의 앞뒤 300초까지
 - 300초 안의 재전송은 막지 않음. 접수는 같은 결과를 돌려주고, 클릭은 `duplicate_click`이나 `already_executed`로 끝남
 - `runtime` 키를 가진 쪽은 아무 Slack 사용자의 클릭을 만들 수 있음. 관문만 갖고 모델을 부르는 워커에는 주지 않음. 승인 문서를 읽는 데도 같은 키를 쓰므로 문서도 관문이 읽어 넘김
+- `APPROVAL_SHOW_EVIDENCE=true`면 `runtime` 키를 가진 쪽은 기다리는 제안의 근거 값도 볼 수 있음. 그 제안을 승인할 수 있는 사람에게 보이는 만큼까지
 
 고정값: 키 `0b` 32번 반복, 호출자 `ontology`, 시각 `1800000000`, `POST /v1/proposals`, 본문 `{"proposal_id":"prop-0001"}`
 
@@ -85,13 +86,35 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | 200 | `rejected` | | 거절함. `approvals`, `required`는 0 |
 | 200 | `refused` | `self_approval`, `not_allowed`, `owner_unknown`, `duplicate_click`, `already_executed`, `rejected`, `card_mismatch`, `sha_mismatch`, `expired`, `other` | 게이트가 거부함. `owner_unknown`은 이슈 대상의 소유 팀이 설정에 없거나 온톨로지에 이슈가 없어 아무도 승인·거절할 수 없음 |
 | 200 | `failed` | `sign_failed`, `delivery_failed` | 제안이 처리됨으로 끝남. 새 제안이 필요함 |
+| 200 | `confirm` | | 승인하지 않고 근거를 보임. 아래 「승인 전에 보이는 근거」 |
+| 200 | `confirm` | `evidence_changed` | 앞에서 본 뒤 근거가 바뀌어 승인하지 않고 다시 보임 |
 | 403 | | `wrong_app` | `api_app_id`가 승인 앱과 다름 |
 | 403 | | `unknown_user` | 사용자 파일에 없는 `<팀 ID>/<사용자 ID>` |
 | 404 | | `unknown_proposal` | 접수하지 않은 제안 |
 | 409 | | `proposal_changed` | 원본 내용이 접수 때와 다름 |
 | 503 | | `proposal_unavailable`, `role_unavailable`, `store_unavailable` | 판단하지 못함. 다시 누르면 됨. 커밋 응답만 잃은 경우의 다음 클릭은 `already_executed`이고 새 제안이 필요함 |
+| 503 | | `evidence_unavailable` | 근거를 읽지 못해 승인하지 않음. 다시 누르면 됨 |
 
+- `confirm`과 `evidence_unavailable`은 `APPROVAL_SHOW_EVIDENCE=true`일 때만 나옴
 - 온톨로지가 거절, 실패, 실행을 기록한 제안은 원본이 404를 돌려주므로 그 뒤의 클릭은 `refused`가 아니라 503 `proposal_unavailable`
+
+### 승인 전에 보이는 근거
+
+`APPROVAL_SHOW_EVIDENCE=true`면 카드의 승인 버튼은 승인하지 않고 근거를 보여 준다. 그 글의 승인 버튼을 눌러야 승인된다. 거절 버튼은 전과 같다.
+
+```json
+{"outcome":"confirm","code":"","approvals":0,"required":2,"ephemeral_message":{"text":"승인 전 근거 확인","blocks":[]}}
+```
+
+`ephemeral_message`에는 누른 사람이 볼 수 있는 근거의 값이 들어 있다. 받은 쪽이 지킬 것:
+
+- 클릭 payload의 `response_url`에 `response_type: ephemeral`, `replace_original: false`를 붙여 보냄. 방이나 스레드에 올리지 않음. 방에 있는 다른 사람은 그 값을 볼 권한이 없을 수 있음
+- DB와 로그에 남기지 않음
+- 고치지 않고 보냄. 버튼의 `action_id`는 카드와 같은 `approval.approve`이고 그 클릭도 이 경로로 넘김
+- 이 글을 보내지 못하면 누른 사람에게 오류를 보임. 승인되지 않은 상태이고 카드의 버튼을 다시 누르면 됨
+- 보낼 수 있게 된 뒤에 켬. 모르는 `outcome`으로 버리면 아무도 승인할 수 없음
+
+버튼의 값은 `evidence:<근거 해시>:<카드 버튼 값>`이고 최대 267바이트. 해시에는 누른 사람, 카드, 제안, 받은 근거 전체가 들어 있다. 누를 때 근거를 다시 읽어 해시가 같아야 승인으로 넘어간다.
 
 ## GET /v1/approvals/<제안 ID>/envelope
 
@@ -130,6 +153,23 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 - `create_issue`의 `target`은 `params.container`와, `close_issue`의 `target`은 `params.issue`와 같아야 함. 다르면 클릭이 `owner_unknown`으로 거부됨
 - 없는 제안은 404. 다시 시도하지 않음(요청 시간 제한 2초)
 - 요청자 규칙: `bot:`과 `person:` `on_behalf_of`면 그 사람, `bot:`이고 빈 값이면 봇, `person:`이고 빈 값이나 같은 값이면 그 사람. 그 밖은 `invalid_proposal`
+
+### 근거
+
+`APPROVAL_SHOW_EVIDENCE=true`면 승인 버튼을 누를 때 `GET /v1/proposals/<ID>?viewer=person:<id>`로 읽는다. `viewer`는 클릭 payload의 `user.id`를 사용자 파일에서 바꾼 사람이다. 형식의 원본은 `ai-workkit/ontology`의 `api/openapi.yaml`이고 규칙은 그 저장소의 `docs/design/proposals.md` 「승인자가 보는 근거」다.
+
+```json
+{"proposal_id":"prop-0001","evidence":[
+ {"state":"changed","type":"Alert","id":"alert:1","observed_at":"2026-12-31T00:05:00Z","stale":false,
+  "changed":["severity"],"omitted":[],"now":{"severity":"page"},"then":{"severity":"low"}},
+ {"state":"unavailable","stale":null,"changed":[],"omitted":[]}]}
+```
+
+- 이 요청에서는 `proposal_id`와 `evidence`만 읽음
+- `evidence`가 없으면 `evidence_unavailable`. `viewer`를 모르는 판의 온톨로지를 근거 없는 제안으로 읽지 않음
+- `state`, `stale`, `changed`, `omitted`는 필수. `unavailable`이 아니면 `type`, `id`, `observed_at`도 필수. 모르는 `state`와 서로 어긋난 값도 `evidence_unavailable`
+- 다시 시도하지 않음(요청 시간 제한 1.5초, 본문 256KiB 이하, 리다이렉트는 따라가지 않음)
+- 접수와 서명에는 `viewer`를 붙이지 않음
 
 ## 이슈 조회 API 응답 형식
 

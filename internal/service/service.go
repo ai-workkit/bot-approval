@@ -51,12 +51,15 @@ const (
 	codeDeliveryFailed      = "delivery_failed"
 	codeNotSigned           = "not_signed"
 	codeNoEnvelope          = "no_envelope"
+	codeEvidenceUnavailable = "evidence_unavailable"
+	codeEvidenceChanged     = "evidence_changed"
 
 	outcomeRecorded = "recorded"
 	outcomeSigned   = "signed"
 	outcomeRejected = "rejected"
 	outcomeRefused  = "refused"
 	outcomeFailed   = "failed"
+	outcomeConfirm  = "confirm"
 )
 
 // Deps는 서비스를 조립하는 값이다.
@@ -73,6 +76,7 @@ type Deps struct {
 	CallerKeys map[string][]reqauth.Key
 	Delivery   Delivery
 	Envelopes  approval.EnvelopeStore // States와 같은 DB. nil이면 조회 API가 없고 게시기가 실행하는 액션을 켤 수 없다
+	Evidence   EvidenceSource         // nil이면 근거를 보이지 않고 첫 클릭에 승인한다
 	Log        *slog.Logger
 	Now        func() time.Time // nil이면 time.Now
 	Decided    func()           // 결정이 저장됐을 수 있을 때 부른다. nil이면 부르지 않음
@@ -402,6 +406,11 @@ func (s *server) interact(r *http.Request, body []byte, e *entry) (int, any) {
 		return fail(e, http.StatusForbidden, codeUnknownUser, nil)
 	}
 	e.approver = approver
+	if s.Evidence != nil && click.Decision == slackcb.Approve {
+		if code, out, confirmed := s.confirmEvidence(r.Context(), click, approver, e); !confirmed {
+			return code, out
+		}
+	}
 
 	// 부른 쪽이 먼저 끊어도 선점한 제안의 서명과 전달을 마친다.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), clickTimeout)
@@ -431,6 +440,13 @@ func (s *server) interact(r *http.Request, body []byte, e *entry) (int, any) {
 		return done(outcomeRecorded, "", nil)
 	case errors.Is(err, approval.ErrSignFailed):
 		return done(outcomeFailed, codeSignFailed, err)
+	}
+	return s.refused(e, res, err)
+}
+
+// refused는 게이트가 받지 않았거나 판단하지 못한 클릭의 답이다.
+func (s *server) refused(e *entry, res approval.Result, err error) (int, any) {
+	switch {
 	case errors.Is(err, approval.ErrProposalUnavailable):
 		return fail(e, http.StatusServiceUnavailable, codeProposalUnavailable, err)
 	case errors.Is(err, approval.ErrProposalChanged):
@@ -440,7 +456,8 @@ func (s *server) interact(r *http.Request, body []byte, e *entry) (int, any) {
 	case errors.Is(err, approval.ErrRoleUnavailable):
 		return fail(e, http.StatusServiceUnavailable, codeRoleUnavailable, err)
 	case approval.RefusalCode(err) != "other" || errors.Is(err, approval.ErrUnknownAction):
-		return done(outcomeRefused, approval.RefusalCode(err), nil)
+		e.outcome, e.code = outcomeRefused, approval.RefusalCode(err)
+		return http.StatusOK, outcomeBody{Outcome: e.outcome, Code: e.code, Approvals: res.Approvals, Required: res.Required}
 	}
 	return fail(e, http.StatusServiceUnavailable, codeStoreUnavailable, err)
 }

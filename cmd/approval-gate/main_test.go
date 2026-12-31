@@ -62,8 +62,9 @@ type harness struct {
 	badOrigin error               // 원본이 받은 요청의 서명 오류
 	members   map[string][]string // 팀 → 구성원. 가짜 역할 확인 API가 씀
 	rolesDown bool
-	down      bool     // 결정 기록 API가 503으로 답함
-	decisions []string // 결정 기록 API가 받은 본문. 503으로 답한 것은 빠짐
+	down      bool              // 결정 기록 API가 503으로 답함
+	decisions []string          // 결정 기록 API가 받은 본문. 503으로 답한 것은 빠짐
+	evidence  map[string]string // viewer → 그 사람에게 보이는 근거. 없는 사람이 물으면 503
 	traces    atomic.Int32
 }
 
@@ -238,10 +239,20 @@ func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	evidence := ""
+	if r.URL.Query().Has("viewer") {
+		shown, ok := h.evidence[r.URL.Query().Get("viewer")]
+		if !ok {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"code":"proposal_unavailable"}`)
+			return
+		}
+		evidence = `,"evidence":` + shown
+	}
 	_, _ = io.WriteString(w, `{"proposal_id":"prop-0001","action_type":"create_issue","action_type_version":"`+createVersion+`",`+
 		`"target":"ai-workkit/bot-guard","params":{"labels":["p1"],"title":"`+paramMark+`","container":"ai-workkit/bot-guard","tracker":"github"},"attachments":[],`+
 		`"reason":"`+h.reason+`","bound_sha":"","requested_by":"bot:ops-board","on_behalf_of":"person:carol",`+
-		`"expires_at":`+strconv.FormatInt(h.expires, 10)+`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}`)
+		`"expires_at":`+strconv.FormatInt(h.expires, 10)+`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"`+evidence+`}`)
 }
 
 // logBuffer는 표준 오류를 모으고 listening 줄의 주소를 알린다.
@@ -696,6 +707,79 @@ func TestBinary_EnvelopeAPI(t *testing.T) {
 	code, body = read(p, service.CallerOntology)
 	want(t, code, body, 403, `{"code":"wrong_caller"}`)
 	p.stop()
+}
+
+const evidenceMark = "evidence-mark-5d1e"
+
+func (h *harness) setEvidence(viewer, severity string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.evidence[viewer] = `[{"state":"changed","type":"Alert","id":"alert:1","observed_at":"2026-12-31T00:05:00Z","stale":false,` +
+		`"changed":["severity"],"omitted":[],"now":{"severity":"` + severity + `"},"then":{"severity":"low"}}]`
+}
+
+// 켜면 첫 클릭은 누른 사람이 볼 수 있는 근거를 보일 뿐 승인하지 않고, 그 글의 버튼을 눌러야 승인된다. 근거의 값은 로그와 DB에 남지 않는다.
+func TestBinary_ShowEvidence(t *testing.T) {
+	h := newHarness(t)
+	h.env["APPROVAL_SHOW_EVIDENCE"] = "true"
+	h.evidence = map[string]string{}
+	h.setEvidence("person:alice", evidenceMark)
+	h.setEvidence("person:bob", "bob-only")
+	p := h.start(h.env)
+	code, body := p.propose()
+	if code != 201 || strings.Contains(body, evidenceMark) {
+		t.Fatalf("접수 %d %s\n%s", code, body, p.log)
+	}
+	value := buttonValue(t, body)
+	confirmValue := func(user, mark string) string {
+		t.Helper()
+		code, body := p.approve(user, value)
+		var out struct {
+			Outcome   string `json:"outcome"`
+			Approvals int    `json:"approvals"`
+			Message   struct {
+				Blocks []struct {
+					Elements []struct {
+						Value string `json:"value"`
+					} `json:"elements"`
+				} `json:"blocks"`
+			} `json:"ephemeral_message"`
+		}
+		if err := json.Unmarshal([]byte(body), &out); err != nil || code != 200 || out.Outcome != "confirm" || !strings.Contains(body, mark) {
+			t.Fatalf("근거를 보이지 않음: %d %s\n%s", code, body, p.log)
+		}
+		blocks := out.Message.Blocks
+		return blocks[len(blocks)-1].Elements[0].Value
+	}
+	first := confirmValue(alice, evidenceMark)
+	code, body = p.approve(alice, first)
+	want(t, code, body, 200, `{"outcome":"recorded","code":"","approvals":1,"required":2}`)
+	second := confirmValue(bob, "bob-only")
+	code, body = p.approve(bob, second)
+	want(t, code, body, 200, `{"outcome":"signed","code":"","approvals":2,"required":2}`)
+	docs := documents(t, h.outbox)
+	if len(docs) != 1 || strings.Join(h.verify(docs[0]).Approvers, ",") != "person:alice,person:bob" {
+		t.Fatalf("승인 문서 %s", docs)
+	}
+	p.stop()
+	if h.badOrigin != nil {
+		t.Fatalf("온톨로지 요청 서명: %v", h.badOrigin)
+	}
+	stored := p.log.String()
+	paths, err := filepath.Glob(h.env["APPROVAL_SQLITE_PATH"] + "*")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("DB 파일 %v %v", paths, err)
+	}
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored += string(b)
+	}
+	if strings.Contains(stored, evidenceMark) || strings.Contains(stored, "bob-only") {
+		t.Error("근거의 값이 로그나 DB에 있음")
+	}
 }
 
 func TestBinary_LogsHideSecretsAndContent(t *testing.T) {

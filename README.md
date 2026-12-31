@@ -30,6 +30,7 @@
 
 ## 아직 없는 것
 
+- 승인 전에 보이는 근거를 누른 사람에게 보내는 `bot-runtime` 쪽. 없어서 `APPROVAL_SHOW_EVIDENCE`를 켤 수 없음
 - 게시기가 실행하는 액션의 승인 문서를 읽어 가는 `bot-runtime` 워크플로(ai-workkit/bot-runtime#29)
 - 정책 승인 직전에 규칙과 지금 커밋을 확인하는 `PolicyChecker` 구현(#13, #15). 없어서 `post_review_comment`를 켤 수 없음
 - Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
@@ -126,6 +127,7 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | `APPROVAL_OTLP_TRACES_URL` | 예 | traces 경로까지 적은 주소 |
 | `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`(기본). 결정을 온톨로지에 보냄. 아래 「결정 보내기」 |
 | `APPROVAL_ENVELOPE_API` | 아니오 | `true`, `false`(기본). 게시기가 실행하는 액션의 승인 문서를 저장하고 API로 내줌. 아래 「게시기가 읽는 승인 문서」 |
+| `APPROVAL_SHOW_EVIDENCE` | 아니오 | `true`, `false`(기본). 승인하기 전에 근거의 지금 값과 제안 때 값을 누른 사람에게만 보임. 아래 「승인 전에 보이는 근거」 |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름이고 `APPROVAL_`로 시작하지 않는다
 - `_FILE`은 소유자만 읽는 일반 파일(0600)이어야 한다
@@ -183,6 +185,19 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 묻는 값: 클릭한 사람, 정의의 `approver_roles`, 소유 팀(`role_scope: target_owner`일 때). 요청과 응답 형식은 [docs/gate-api.md](docs/gate-api.md) 「역할 확인 API」
 - 200이고 `allowed`가 참이며 `role`이 물어본 역할일 때만 받는다. `allowed`가 거짓이면 `not_allowed`, 무응답과 그 밖의 응답은 `role_unavailable`이고 승인도 거절도 되지 않는다. 다시 누를 수 있다
 - 확인한 역할은 승인자와 함께 저장하고(`role_at_decision`), 승인과 거절의 실행 기록에 `bot.role_at_decision`으로 남긴다. 거절의 역할은 제안 행의 `rejected_role`에 저장한다
+
+### 승인 전에 보이는 근거
+
+`APPROVAL_SHOW_EVIDENCE=true`면 카드의 승인 버튼을 누른 사람에게 근거를 먼저 보이고, 그 글의 버튼을 눌러야 승인한다(`internal/service/evidence.go`, `card/evidence.go`). 형식은 [docs/gate-api.md](docs/gate-api.md) 「승인 전에 보이는 근거」.
+
+- 근거는 누른 사람이 온톨로지에서 볼 수 있는 만큼만 온다. 방에 올리는 카드에는 넣지 않고 누른 사람에게만 보이는 글로 답한다. 보내는 것은 관문 쪽이고 이 서비스는 Slack 토큰을 갖지 않는다
+- 바뀐 속성은 지금 값과 제안 때 값을 함께, 지워진 객체는 제안 때 값만 보인다. 볼 수 없는 근거는 「없거나 볼 수 없음」으로만, 오래된 근거와 값이 빠진 속성은 그렇다고 적는다. 바뀐 근거를 먼저 보인다
+- 값 하나는 500바이트, 근거 전체는 24000바이트까지 보이고 줄인 곳을 글로 알린다
+- 누를 때 근거를 다시 읽는다. 본 뒤에 바뀌었거나 다른 사람이 본 버튼이면 승인하지 않고 다시 보인다
+- 근거를 읽지 못하면 `evidence_unavailable`이고 승인하지 않는다. 거절은 근거를 기다리지 않는다
+- 볼 수 없는 근거나 바뀐 근거가 있어도 승인을 막지는 않는다. 승인 규칙, 역할 확인, 승인 문서는 켜지 않은 때와 같다
+- 근거의 값은 로그와 DB에 남기지 않는다
+- 켜기 전에 온톨로지가 `viewer`를 아는 판이어야 하고, 관문 쪽이 `confirm` 답을 누른 사람에게 보낼 수 있어야 한다. 지금 `bot-runtime`에는 그 코드가 없다. 먼저 켜면 아무도 승인할 수 없다
 
 ### 결정 보내기
 

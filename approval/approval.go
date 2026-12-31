@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -162,15 +163,38 @@ func (g *Gate) Approve(ctx context.Context, id, approver, currentSHA string) (Re
 // 만료·SHA·카드 해시·요청자는 제안이 만들어진 뒤 바뀌지 않아 저장소 밖에서 본다.
 // 선점·거절·중복 클릭은 바뀌는 값이라 AddApproval에서 저장소가 다시 본다.
 func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSHA256 string) (Result, error) {
-	rec, err := g.store.Get(ctx, id)
+	h, rec, role, err := g.checkClick(ctx, id, approver, currentSHA, cardSHA256)
+	res := Result{Approvals: len(rec.Approvers), Required: rec.Proposal.Required}
 	if err != nil {
-		return Result{}, err
+		return res, err
+	}
+	var sign signFunc
+	if issuer := g.getIssuer(); issuer != nil {
+		sign = issuer.Issue
+	}
+	return g.approve(ctx, h, rec.Proposal, approver, role, res, sign)
+}
+
+// CheckCard는 같은 클릭을 ApproveCard가 받을지 보기만 한다. 승인으로 세지 않고, 거부하면 ApproveCard처럼 기록기에 알린다.
+// 통과해도 그 사이 상태가 바뀔 수 있어 ApproveCard가 처음부터 다시 본다.
+func (g *Gate) CheckCard(ctx context.Context, id, approver, currentSHA, cardSHA256 string) (Record, error) {
+	_, rec, _, err := g.checkClick(ctx, id, approver, currentSHA, cardSHA256)
+	if err == nil && slices.Contains(rec.Approvers, approver) {
+		err = ErrDuplicateClick
+		g.refuse(ctx, rec.Proposal, approver, len(rec.Approvers), err)
+	}
+	return rec, err
+}
+
+// checkClick은 승인을 더하기 전의 검사다. 거부하면 기록기에 알린다.
+func (g *Gate) checkClick(ctx context.Context, id, approver, currentSHA, cardSHA256 string) (h Handler, rec Record, role string, err error) {
+	if rec, err = g.store.Get(ctx, id); err != nil {
+		return Handler{}, Record{}, "", err
 	}
 	p := rec.Proposal
-	res := Result{Approvals: len(rec.Approvers), Required: p.Required}
-	refuse := func(err error) (Result, error) {
-		g.refuse(ctx, p, approver, res.Approvals, err)
-		return res, err
+	refuse := func(err error) (Handler, Record, string, error) {
+		g.refuse(ctx, p, approver, len(rec.Approvers), err)
+		return Handler{}, rec, "", err
 	}
 	if err := g.blocked(rec, approver, currentSHA, cardSHA256); err != nil {
 		return refuse(err)
@@ -179,15 +203,10 @@ func (g *Gate) ApproveCard(ctx context.Context, id, approver, currentSHA, cardSH
 	if !ok {
 		return refuse(fmt.Errorf("%w: %s", ErrUnknownAction, p.Action))
 	}
-	role, err := h.authorize(ctx, p, approver)
-	if err != nil {
+	if role, err = h.authorize(ctx, p, approver); err != nil {
 		return refuse(err)
 	}
-	var sign signFunc
-	if issuer := g.getIssuer(); issuer != nil {
-		sign = issuer.Issue
-	}
-	return g.approve(ctx, h, p, approver, role, res, sign)
+	return h, rec, role, nil
 }
 
 // blocked는 사람 승인과 정책 승인이 함께 거치는 검사다. 막을 이유가 없으면 nil이다.
