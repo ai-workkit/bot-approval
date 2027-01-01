@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/ai-workkit/bot-approval/approval"
 	"github.com/ai-workkit/bot-approval/card"
@@ -19,6 +20,24 @@ type PolicyChecker interface {
 
 // ErrPolicyRefused는 제안이 정의의 sign 단계 규칙에 어긋난다는 거부다.
 var ErrPolicyRefused = errors.New("정책 승인 규칙에 어긋남")
+
+// policyReserve는 확인을 마쳤을 때 남아 있어야 하는 시간이다. 사람 승인과 달리 선점하기 전에 제안을 한 번 더 읽는다.
+const policyReserve = signReserve + 2*time.Second
+
+type policyChecker struct{ signJudge }
+
+// NewPolicyChecker는 사람 승인의 서명 직전 확인과 같은 답을 같은 기준으로 보는 PolicyChecker다.
+func NewPolicyChecker(checker SignChecker, files Files) PolicyChecker {
+	return policyChecker{signJudge{checker, files}}
+}
+
+func (c policyChecker) CheckPolicy(ctx context.Context, p approval.Proposal, shown signature.Card) (string, error) {
+	sha, err := c.judge(ctx, p, shown, policyReserve)
+	if errors.Is(err, approval.ErrSignRule) {
+		return "", fmt.Errorf("%w: %w", ErrPolicyRefused, err)
+	}
+	return sha, err
+}
 
 // policy는 사람 대신 정책이 승인하는 액션의 규칙인지다. checkRules가 PolicyAction만 0을 받는다.
 func (r Rule) policy() bool { return r.MinApprovals == 0 }
@@ -44,6 +63,7 @@ func (s *server) approvePolicy(ctx context.Context, e *entry, p approval.Proposa
 	currentSHA, err := s.Policy.CheckPolicy(ctx, p, c)
 	switch {
 	case errors.Is(err, ErrPolicyRefused):
+		e.signRule = refusedRule(err)
 		return refused(http.StatusUnprocessableEntity, codeInvalidProposal, err)
 	case err != nil:
 		return refused(http.StatusServiceUnavailable, codeProposalUnavailable, err)

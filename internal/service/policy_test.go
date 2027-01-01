@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ai-workkit/bot-approval/approval"
@@ -49,12 +50,17 @@ func guardPolicyActions(t *testing.T) string {
 
 func policyFixtureFor(t *testing.T, actions string) (*fixture, *policyCheck) {
 	t.Helper()
+	check := &policyCheck{sha: headSHA}
+	return newPolicyFixture(t, actions, func(d *Deps) { d.Policy = check }), check
+}
+
+func newPolicyFixture(t *testing.T, actions string, edit func(*Deps)) *fixture {
+	t.Helper()
 	files, err := load(t, actions, policyRules, usersJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := &policyCheck{sha: headSHA}
-	f := newFixtureWith(t, files, func(d *Deps) { d.Policy = check; keep(d) })
+	f := newFixtureWith(t, files, keep, edit)
 	f.version = policyVersion
 	f.params = signature.Params{
 		signature.StringParam("pr", "pr:1"), signature.StringParam("head_sha", headSHA),
@@ -64,7 +70,95 @@ func policyFixtureFor(t *testing.T, actions string) (*fixture, *policyCheck) {
 	f.put("prop-0001", func(p *approval.Proposal) {
 		p.Action, p.Target, p.BoundSHA, p.RequestedBy = approval.PolicyAction, "pr:1", headSHA, "bot:review-bot"
 	})
+	return f
+}
+
+// checkedPolicyFixture는 정책 승인을 NewPolicyChecker로 켠다. signCheck의 답은 규칙을 모두 돌린 통과다.
+func checkedPolicyFixture(t *testing.T, edit ...func(*Deps)) (*fixture, *signCheck) {
+	t.Helper()
+	check := &signCheck{got: SignCheck{Version: policyVersion, CurrentSHA: headSHA,
+		Checked: []string{"pr_of_run", "head_sha_current", "paths_changed", "comment_count", "once_per_run"}}}
+	f := newPolicyFixture(t, string(defs.ActionsJSON), func(d *Deps) {
+		d.Policy = NewPolicyChecker(check, d.Files)
+		for _, e := range edit {
+			e(d)
+		}
+	})
 	return f, check
+}
+
+// 통과가 아닌 답은 모두 서명하지 않고 제안을 열어 둔다. 통과로 바뀌면 다시 접수해 서명한다.
+func TestPolicyChecker_SignsOnlyAfterPass(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*signCheck)
+		code   int
+		body   string
+		rule   any // 로그의 sign_rule
+	}{
+		"첨부 규칙을 못 돌림": {func(s *signCheck) { s.got.Checked = []string{"pr_of_run", "head_sha_current", "once_per_run"} }, 503, "proposal_unavailable", nil},
+		"규칙 하나를 빠뜨림":  {func(s *signCheck) { s.got.Checked = s.got.Checked[:4] }, 503, "proposal_unavailable", nil},
+		"답이 없거나 오래됨":  {func(s *signCheck) { s.err = errors.New("stale") }, 503, "proposal_unavailable", nil},
+		"다른 버전으로 판정":  {func(s *signCheck) { s.got.Version = "fedcba9876543210" }, 503, "proposal_unavailable", nil},
+		"지금 커밋을 모름":   {func(s *signCheck) { s.got.CurrentSHA = "" }, 503, "proposal_unavailable", nil},
+		"정의에 없는 거부":   {func(s *signCheck) { s.got.Refused = "secret-answer" }, 503, "proposal_unavailable", nil},
+		"커밋이 바뀜":      {func(s *signCheck) { s.got.CurrentSHA = movedSHA }, 422, "invalid_proposal", nil},
+		"규칙에 어긋남":     {func(s *signCheck) { s.got.Refused = "once_per_run" }, 422, "invalid_proposal", "once_per_run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, check := checkedPolicyFixture(t)
+			good := check.got
+			tc.change(check)
+			code, body := f.propose("prop-0001")
+			want(t, code, body, tc.code, errBody(tc.body))
+			if got := f.lastLog(); got["sign_rule"] != tc.rule || strings.Contains(f.log.String(), "secret-") {
+				t.Fatalf("로그 %v", got)
+			}
+			if s := f.state("prop-0001"); s.Claimed || len(s.Approvers) != 0 {
+				t.Fatalf("상태 %+v", s)
+			}
+			check.got, check.err = good, nil
+			if code, body = f.propose("prop-0001"); code != 200 {
+				t.Fatalf("다시 접수 %d %s", code, body)
+			}
+			if code, body = f.envelope("prop-0001"); code != 200 || check.calls != 2 {
+				t.Fatalf("문서 %d %s, 확인 %d번", code, body, check.calls)
+			}
+		})
+	}
+}
+
+// 확인하는 동안 기한이 지났거나 서명할 시간이 모자라면 선점하지 않는다. 선점했으면 뒤의 읽기가 시간 제한까지 걸려도 서명을 마친다.
+func TestPolicyChecker_ClaimsOnlyWithTimeToSign(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wait time.Duration
+		f, check := checkedPolicyFixture(t, func(d *Deps) { d.Source = slowSource{d.Source, &wait} })
+		const callTimeout = 2 * time.Second // proposalapi의 요청 시간 제한
+		after := func(took time.Duration) {
+			check.hook = func(context.Context) {
+				time.Sleep(took)
+				wait, f.detailWait = callTimeout, callTimeout
+			}
+		}
+		after(clickTimeout - policyReserve + time.Millisecond)
+		code, body := f.propose("prop-0001")
+		want(t, code, body, 503, errBody("proposal_unavailable"))
+		if s := f.state("prop-0001"); s.Claimed || len(s.Approvers) != 0 {
+			t.Fatalf("상태 %+v", s)
+		}
+		wait, f.detailWait = 0, 0
+		after(clickTimeout - policyReserve - time.Millisecond)
+		if code, body = f.propose("prop-0001"); code != 200 {
+			t.Fatalf("다시 접수 %d %s\n%s", code, body, f.log)
+		}
+	})
+
+	f, check := checkedPolicyFixture(t)
+	check.hook = func(context.Context) { f.now = t0.Add(2 * time.Hour) }
+	code, body := f.propose("prop-0001")
+	want(t, code, body, 422, errBody("expired"))
+	if s := f.state("prop-0001"); s.Claimed || len(s.Approvers) != 0 {
+		t.Fatalf("상태 %+v", s)
+	}
 }
 
 func TestPolicy_SignsOnIntake(t *testing.T) {
@@ -196,7 +290,7 @@ func TestPolicy_HumanClickIsRefused(t *testing.T) {
 	}
 }
 
-// 확인할 곳이 없으면 시작하지 않는다. 지금 실행 파일이 여기에 해당한다.
+// 확인할 곳이 없으면 시작하지 않는다.
 func TestNew_PolicyNeedsChecker(t *testing.T) {
 	files, err := load(t, string(defs.ActionsJSON), policyRules, usersJSON)
 	if err != nil {

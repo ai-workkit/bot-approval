@@ -540,8 +540,8 @@ type Handler struct {
 | 요청 로그 | `sign_rule`에 어긋난 규칙의 ID | 고정한 정의에 있는 이름만 남김. 정의에 없는 ID는 온톨로지가 준 글자라 남기지 않음 |
 | 확인과 서명 사이에 바뀐 커밋 | 게이트는 잡지 않음 | 문서에 `bound_sha`가 들어 있어 실행하는 쪽이 실행 직전에 지금 커밋과 견줌. `bot-guard`는 `open_pr`을 `base_moved`, `promote_deploy`와 `rollback_deploy`를 `head_moved`로 거부함 |
 | 온톨로지의 판정을 믿는 범위 | 버전과 돌린 규칙의 목록을 고정한 정의와 견줌 | 정의가 다르거나 규칙을 모르는 판이 답해도 통과로 읽지 않음 |
-| 켜는 방법 | 규칙 파일의 `sign_check` | 켜지 않은 액션의 동작은 그대로임. 온톨로지에 API가 생긴 뒤 액션마다 켤 수 있음 |
-| 정책 승인 | 쓰지 않음 | `PolicyChecker`를 채우면 `post_review_comment`를 켤 수 있게 됨. 켤지는 #15에서 사람이 정함 |
+| 켜는 방법 | 규칙 파일의 `sign_check` | 켜지 않은 액션의 동작은 그대로임. 액션마다 켤 수 있음 |
+| 정책 승인 | 이 설정은 쓰지 않고 판정(`signJudge`)만 함께 씀 | 사람 승인과 정책 승인의 기준이 갈라지지 않음. `post_review_comment`를 켤지는 #15에서 사람이 정함 |
 
 ### 정책 승인 (#15)
 
@@ -560,7 +560,9 @@ type Handler struct {
 | 확인하지 못함 | 503 `proposal_unavailable` | 됨 |
 | 서명이나 전달 실패, 이미 발급함 | 409 `proposal_conflict` | 안 됨. 새 제안이 필요함 |
 
-- `PolicyChecker` 구현은 아직 없음. 없이 이 액션을 켜면 `service.New`가 거부해 종료 코드 2
+- `PolicyChecker`의 구현은 `NewPolicyChecker`(`internal/service/policy.go`). 온톨로지의 `sign-check` 답을 `signJudge`로 봄. 없이 이 액션을 켜면 `service.New`가 거부함
+- 남겨 둘 시간은 `policyReserve` 7초. 확인한 뒤 선점하기 전에 `ApprovePolicy`가 제안을 한 번 더 읽어 사람 승인보다 2초 김. 확인 호출의 제한이 2초라 확인만 늦어서는 걸리지 않음
+- 온톨로지가 첨부 규칙 둘(`paths_changed`, `comment_count`)을 돌리지 못해 지금은 켜도 서명하지 않음. 빠진 규칙을 접수 때의 판정으로 갈음하지 않음. 보안 경계가 바뀌는 일이라 #15에서 정함
 
 ### 결정 보내기 (#13)
 
@@ -781,6 +783,8 @@ type Delivery interface {
 | 다른 액션의 정책 승인 거부(#15) | `ApprovePolicy`의 액션 비교, `Submission.check`나 `checkRules`의 0 검사 삭제 | `TestApprovePolicy_RefusesOtherActions`, `TestPolicy_OtherActionsCannotUseZeroApprovals` |
 | 정책 승인의 커밋 묶기, 기한, 1회 발급(#15) | `ApprovePolicy`에서 `blocked`를 부르지 않음 | `TestApprovePolicy_Refusals`, `TestApprovePolicy_SignsOnce` |
 | 확인 없는 정책 승인 거부(#15) | `CheckPolicy`의 오류를 무시함 | `TestPolicy_RefusesWithoutCheck`, `TestNew_PolicyNeedsChecker` |
+| 정책 승인도 규칙을 모두 돌린 답에만 서명(#15) | `signJudge`의 검사를 하나씩 뺌 | `TestPolicyChecker_SignsOnlyAfterPass`, `TestBinary_PolicySignsOnlyAfterEveryRule` |
+| 정책 승인도 서명할 시간이 없으면 선점하지 않음(#15) | `policyReserve`를 보지 않거나 6초 아래로 줄임 | `TestPolicyChecker_ClaimsOnlyWithTimeToSign` |
 | 정책 승인 액션의 사람 클릭 거부(#15) | `authorize`에서 `Policy`를 보지 않음 | `TestApprovePolicy_HumanCannotDecide` |
 | 게시기 액션의 문서를 폴더에 쓰지 않음(#52) | `issue`가 `Kept`일 때도 `Envelope`를 채움 | `TestKeepEnvelope_StoresInsteadOfReturning` |
 | `guard` 액션의 문서를 저장하지 않음(#52) | `KeepEnvelope`를 늘 참으로 둠 | `TestEnvelope_GuardActionStaysOut`, `TestInteractions_ApproveAndSign` |

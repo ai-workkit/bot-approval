@@ -65,7 +65,7 @@ legend line ctrl "운영 전"
 | 일 | 지금 | `bot-guard` 이후 |
 |---|---|---|
 | 승인 규칙(승인자, 자기 승인 금지, N인, 만료, SHA 묶기) | 이 저장소 | 이 저장소 |
-| 승인 문서 서명(ed25519) | 없음 | 이 저장소 |
+| 승인 문서 서명(ed25519) | 이 저장소 | 이 저장소 |
 | 쓰기 열쇠 보관과 실행, readback | 이 저장소 핸들러 | `bot-guard` 실행기 |
 
 - 기존 핸들러(`ipblock` 등)는 `bot-guard`에 같은 동작이 생기면 옮기거나 지운다(`ai-workkit/bot-guard#20`)
@@ -84,14 +84,13 @@ legend line ctrl "운영 전"
 ## 아직 없는 것
 
 - 승인 전에 보이는 근거를 누른 사람에게 보내는 `bot-runtime` 쪽. 없어서 `APPROVAL_SHOW_EVIDENCE`를 켤 수 없음
-- 게시기가 실행하는 액션의 승인 문서를 읽어 가는 `bot-runtime` 워크플로(ai-workkit/bot-runtime#29)
-- 정책 승인 직전에 규칙과 지금 커밋을 확인하는 `PolicyChecker` 구현(#13, #15). 없어서 `post_review_comment`를 켤 수 없음
-- Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
-- 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
+- `post_review_comment`의 정책 승인(#15). 확인하는 코드는 있으나 온톨로지가 첨부 내용을 저장하지 않아 첨부를 읽는 규칙 둘(`paths_changed`, `comment_count`)을 돌리지 못함. 켜도 접수가 늘 `proposal_unavailable`로 거부됨
+- 실행 결과 알림(`Worker.Report` 훅만 있음). 승인 카드와 버튼 결과는 `bot-runtime` 게시기가 올림
+- 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령. 지금은 `bot-guard exec run`에 문서를 하나씩 넘겨야 함
 - 발행한 컨테이너 이미지와 OCI 차트. 만드는 코드와 발행 워크플로는 있고 아직 발행하지 않음(아래 「이미지와 차트」)
-- 서명 직전 확인에 답하는 온톨로지 API(`GET /v1/proposals/<ID>/sign-check`). 게이트 쪽만 있어(#13) 규칙 파일에 `sign_check`를 적은 액션은 그 API가 생길 때까지 `sign_check_unavailable`로 승인되지 않음
+- 실제 온톨로지와 맞대어 본 서명 직전 확인(#13). `GET /v1/proposals/<ID>/sign-check`는 온톨로지에 있으나 여기서는 가짜 서버로만 시험함
 - 파라미터의 필수 여부와 범위 확인(#13)
-- `bind_sha`가 있는 액션(`open_pr`, `post_review_comment`, `promote_deploy`, `rollback_deploy`)의 실제 승인(#13). 사람이 승인하는 셋은 `sign_check`를 켜면 접수하지만 위 API와 아래 소유 팀이 없어 승인까지 가지 못함
+- `bind_sha`가 있는 액션(`open_pr`, `post_review_comment`, `promote_deploy`, `rollback_deploy`)의 실제 승인(#13). 사람이 승인하는 셋은 `sign_check`를 켜면 게이트가 접수하지만, 온톨로지가 대상 저장소의 지금 커밋을 몰라 제안을 먼저 거부하고 아래 소유 팀도 없어 승인까지 가지 못함
 - 이슈 밖의 `role_scope: target_owner` 액션(`open_pr`, `promote_deploy`, `mute_alert`, `dismiss_review_comment` 등)의 승인(#13). 소유 팀을 찾을 곳이 없어 클릭을 `owner_unknown`으로 거부함
 - 실제 차단 장치 연동, 만료 지난 항목 청소와 해제, 배포 승인·이슈 생성 실행: `bot-guard` 실행기 담당
 
@@ -214,7 +213,7 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 규칙 파일에 적은 액션만 켜진다. 나머지 정의의 제안은 `unknown_action`
 - 시작하지 않는 경우: 정의에 없는 액션, `min_approvals`가 정의의 `approvals`보다 적거나 16을 넘음, `risk: high`인데 정의의 승인 수가 2 미만, `post_review_comment` 밖의 정의가 `approvals: 0`
 - `sign` 단계 규칙이 있는 액션은 `"sign_check":true`나 `"skip_sign_rules":true` 가운데 하나를 적어야 켜진다. 앞은 클릭할 때마다 규칙을 확인하고, 뒤는 규칙을 돌리지 않고 승인받는다는 것을 알고 켰다는 표시다. 둘을 함께 적거나, 건너뛸 규칙이 없는데 뒤를 적거나, 확인할 규칙도 커밋도 없는데 앞을 적으면 시작하지 않는다
-- 사람 승인이 없는 `post_review_comment`는 `"min_approvals":0`만 받는다. 적어도 지금 실행 파일은 시작하지 않는다(아래 「정책 승인」)
+- 사람 승인이 없는 `post_review_comment`는 `"min_approvals":0`만 받는다. `APPROVAL_ENVELOPE_API=true`가 없으면 시작하지 않고, 켜도 지금은 서명되지 않는다(아래 「정책 승인」)
 
 정의를 바꿀 때:
 
@@ -233,7 +232,7 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 확인하는 동안 제안의 기한이 지났으면 `expired`, 클릭의 기한 10초에서 남은 시간이 5초보다 적으면 `sign_check_unavailable`이고 선점하지 않는다. 선점한 뒤에 시간이 모자라면 제안이 서명 실패로 끝난다
 - 어긋난 규칙의 ID는 요청 로그의 `sign_rule`에 남는다
 - 확인한 뒤 서명하기까지의 짧은 사이에 바뀐 커밋은 잡지 못한다. 실행기가 실행 직전에 문서의 `bound_sha`를 지금 커밋과 견준다
-- 정책 승인은 이 설정을 쓰지 않고 아래의 `PolicyChecker`를 쓴다
+- 정책 승인은 이 설정을 쓰지 않는다. 같은 API에 늘 묻고 같은 기준으로 본다(아래 「정책 승인」)
 
 ### 정책 승인
 
@@ -243,7 +242,8 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 기한, 커밋, 카드, 거절, 1회 실행은 사람 승인과 같은 검사를 거친다. `bound_sha`가 없는 제안은 받지 않는다
 - 사람은 이 제안을 승인하지도 거절하지도 못한다(`not_allowed`)
 - 승인자는 다른 승인과 같은 표에 남고, 접수 응답의 `message`에는 버튼이 없다
-- `approval-gate`에는 `PolicyChecker` 구현이 없다. 규칙은 온톨로지 저장소를, 커밋은 PR의 head를 읽어야 하는데 둘 다 물을 API가 없다. 그래서 이 액션을 켜면 설정 오류로 시작하지 않는다
+- `approval-gate`는 온톨로지의 `sign-check`에 묻는다. 돌리지 않은 규칙이 하나라도 있거나, 답이 없거나, `stale`이면 `proposal_unavailable`이고 서명하지 않는다. 기준은 위 「서명 직전 확인」과 같고, 확인을 시작하고 10초인 기한에서 7초가 남아 있어야 한다
+- **지금은 켜도 늘 거부된다.** 온톨로지는 첨부의 해시만 저장해 첨부를 읽는 규칙 둘(`paths_changed`, `comment_count`)을 돌리지 못하고 `checked`에서 뺀다. 온톨로지가 이 규칙을 돌리게 되면 켜 둔 곳에서는 게이트를 바꾸지 않아도 서명이 시작된다. 켤지는 #15에서 정한다
 
 ### 클릭 시점의 역할
 

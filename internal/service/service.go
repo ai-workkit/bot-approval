@@ -126,7 +126,7 @@ func New(d Deps) (http.Handler, error) {
 			if d.Sign == nil {
 				return nil, fmt.Errorf("service: %q는 sign 단계 규칙과 지금 커밋을 확인할 SignChecker 없이 켤 수 없음", action)
 			}
-			recheck = signRecheck{checker: d.Sign, card: roles.shownCard, files: d.Files}.check
+			recheck = signRecheck{signJudge{d.Sign, d.Files}, roles.shownCard}.check
 		}
 		publisher := d.Files.publisher[action]
 		if publisher && d.Envelopes == nil {
@@ -474,10 +474,7 @@ func (s *server) refused(e *entry, res approval.Result, err error) (int, any) {
 	case errors.Is(err, approval.ErrSignCheckUnavailable):
 		return fail(e, http.StatusServiceUnavailable, codeSignCheckFailed, err)
 	case approval.RefusalCode(err) != "other" || errors.Is(err, approval.ErrUnknownAction):
-		e.outcome, e.code = outcomeRefused, approval.RefusalCode(err)
-		if rule, ok := errors.AsType[ruleRefusal](err); ok {
-			e.signRule = rule.id
-		}
+		e.outcome, e.code, e.signRule = outcomeRefused, approval.RefusalCode(err), refusedRule(err)
 		return http.StatusOK, outcomeBody{Outcome: e.outcome, Code: e.code, Approvals: res.Approvals, Required: res.Required}
 	}
 	return fail(e, http.StatusServiceUnavailable, codeStoreUnavailable, err)
