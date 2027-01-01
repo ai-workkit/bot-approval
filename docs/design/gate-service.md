@@ -155,7 +155,7 @@ ALTER TABLE approval_proposals
 - 옛 행은 `content_sha256`이 비어 있어 클릭이 `ErrProposalChanged`로 끝남. 새 제안을 만듦
 - Postgres의 `DROP COLUMN`은 값을 바로 지우지 않음. 기존 행이 갱신되거나 표를 다시 쓸 때 사라짐. 운영 데이터가 없는 지금은 추가 작업이 없음
 
-SQLite는 스키마 판 3(#14에서 판 4).
+SQLite는 스키마 판 3(#14에서 판 4, #13에서 판 5).
 
 - 새 파일: 여섯 열이 없고 `content_sha256 TEXT NOT NULL DEFAULT ''`이 있는 표
 - 판 2 파일: `Open`의 같은 트랜잭션에서 열 추가, 여섯 열 `DROP COLUMN`, 판 3. 판 1 파일은 판 2를 거쳐 판 3까지 한 번에 올림
