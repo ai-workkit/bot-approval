@@ -7,6 +7,59 @@
 - 실행기는 이 저장소의 서명을 검증한 승인만 실행한다
 - 다른 봇 저장소보다 작게 유지하고 리뷰를 더 엄하게 한다
 
+## 구조와 기술
+
+<!-- archdeck:figure -->
+<a href="README-diagrams/bot-approval-tech.svg#gh-light-mode-only"><img alt="bot-approval의 구조와 기술" src="README-diagrams/bot-approval-tech.svg"></a><a href="README-diagrams/bot-approval-tech.dark.svg#gh-dark-mode-only" style="display:none"><img alt="bot-approval의 구조와 기술" src="README-diagrams/bot-approval-tech.dark.svg"></a>
+
+<details><summary>dg</summary>
+
+```dg
+fig bot-approval-tech "bot-approval의 구조와 기술" box=row
+cols a b c d e
+rows r1 r2 r3
+node onto "온톨로지" "제안, 역할, 규칙 API" icon=graph col=a row=r1
+node click "bot-runtime 관문" "Slack 버튼 클릭" icon=gateway col=a row=r2
+node http "HTTP API" "Go net/http, HMAC-SHA256" icon=endpoint col=b row=r2
+node card "승인 카드" "Slack Block Kit" icon=screen col=b row=r3
+node rec "실행 기록" "OpenTelemetry Go SDK" icon=metrics col=c row=r1
+node gate "승인 규칙" "Go, 액션 정의 JSON" icon=approve col=c row=r2
+node store "승인 상태" "Postgres(pgx), SQLite" icon=storage col=c row=r3
+node sign "승인 문서 서명" "Ed25519(표준 라이브러리)" icon=key col=d row=r2
+node otel "OTel Collector" "trace 수집" icon=sink col=e row=r1
+node guard "bot-guard" "문서를 검증하고 실행" icon=server col=e row=r2
+zone own "approval-gate" kind=ours : http card rec gate store sign
+onto -> http "HTTPS" k=ctrl end=both
+click -> http "HTTP" k=ctrl
+http -> gate
+http -> card
+gate -> store "SQL"
+gate -> rec
+gate -> sign
+rec -> otel "OTLP" k=ctrl
+sign -> guard "JSON 파일" k=ctrl
+legend line data "처리와 저장"
+legend line ctrl "운영 전"
+```
+
+</details>
+<!-- /archdeck:figure -->
+
+- 온톨로지와는 양쪽으로 부른다. 온톨로지가 제안을 접수시키고, 게이트는 제안의 내용과 승인자의 역할, 서명 직전의 규칙을 온톨로지에 묻는다
+- 「운영 전」은 코드는 있지만 아직 배포하지 않은 연결이다. 폴더의 승인 문서를 `bot-guard`에 넘기는 쪽은 아직 없다
+
+| 무엇 | 기술 | 쓰는 곳 |
+|---|---|---|
+| 언어와 HTTP | Go, 표준 라이브러리 `net/http` | `cmd/approval-gate`, `internal/service` |
+| 서비스 사이 요청 서명 | HMAC-SHA256 | `reqauth/` |
+| 승인 문서 서명 | Ed25519(`crypto/ed25519`) | `signature/`, `cmd/approval-pubkey` |
+| 승인 상태(운영) | Postgres, `pgx` | `approval/pgstore`, `migrations/` |
+| 승인 상태(로컬) | SQLite, `modernc.org/sqlite`(cgo 없음) | `approval/sqlitestore` |
+| 승인 카드와 버튼 | Slack Block Kit | `card/`, `slackcb/` |
+| 실행 기록 | OpenTelemetry, OTLP/HTTP(`bot-record`의 `otelrecord`) | `botrecord/`, `cmd/approval-gate` |
+| 액션 정의 | 온톨로지의 고정 커밋에서 만든 JSON | `defs/` |
+| 이미지와 배포 | `scratch` 이미지, Helm 차트(아직 발행하지 않음) | `Dockerfile`, `charts/` |
+
 ## 역할 변화
 
 | 일 | 지금 | `bot-guard` 이후 |
