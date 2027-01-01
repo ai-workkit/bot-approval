@@ -12,7 +12,7 @@
 | 일 | 지금 | `bot-guard` 이후 |
 |---|---|---|
 | 승인 규칙(승인자, 자기 승인 금지, N인, 만료, SHA 묶기) | 이 저장소 | 이 저장소 |
-| 승인 문서 서명(ed25519) | 없음 | 이 저장소 |
+| 승인 문서 서명(ed25519) | 이 저장소 | 이 저장소 |
 | 쓰기 열쇠 보관과 실행, readback | 이 저장소 핸들러 | `bot-guard` 실행기 |
 
 - 기존 핸들러(`ipblock` 등)는 `bot-guard`에 같은 동작이 생기면 옮기거나 지운다(`ai-workkit/bot-guard#20`)
@@ -31,10 +31,9 @@
 ## 아직 없는 것
 
 - 승인 전에 보이는 근거를 누른 사람에게 보내는 `bot-runtime` 쪽. 없어서 `APPROVAL_SHOW_EVIDENCE`를 켤 수 없음
-- 게시기가 실행하는 액션의 승인 문서를 읽어 가는 `bot-runtime` 워크플로(ai-workkit/bot-runtime#29)
 - `post_review_comment`의 정책 승인(#15). 확인하는 코드는 있으나 온톨로지가 첨부 내용을 저장하지 않아 첨부를 읽는 규칙 둘(`paths_changed`, `comment_count`)을 돌리지 못함. 켜도 접수가 늘 `proposal_unavailable`로 거부됨
-- Slack Events API(`event_id`), 카드 전송, 결과 알림(`Worker.Report` 훅만 있음)
-- 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령
+- 실행 결과 알림(`Worker.Report` 훅만 있음). 승인 카드와 버튼 결과는 `bot-runtime` 게시기가 올림
+- 승인 문서 폴더를 읽어 실행하는 `bot-guard` 명령. 지금은 `bot-guard exec run`에 문서를 하나씩 넘겨야 함
 - 발행한 컨테이너 이미지와 OCI 차트. 만드는 코드와 발행 워크플로는 있고 아직 발행하지 않음(아래 「이미지와 차트」)
 - 실제 온톨로지와 맞대어 본 서명 직전 확인(#13). `GET /v1/proposals/<ID>/sign-check`는 온톨로지에 있으나 여기서는 가짜 서버로만 시험함
 - 파라미터의 필수 여부와 범위 확인(#13)
