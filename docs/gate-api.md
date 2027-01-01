@@ -176,7 +176,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 
 ## 이슈 조회 API 응답 형식
 
-`close_issue`를 누를 때 소유 팀을 찾으려고 한 번 읽는다. 주소와 키는 제안 API와 같다. 온톨로지 질의 API(`ai-workkit/ontology#27`)가 아직 없어 이 저장소의 제안이다.
+`close_issue`를 누를 때 소유 팀을 찾으려고 한 번 읽는다. 주소와 키는 제안 API와 같다. 온톨로지의 `GET /v1/issues/{id}`가 이 절을 따른다.
 
 `GET /v1/issues/issue:I_kwDOexample`
 

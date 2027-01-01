@@ -68,7 +68,7 @@ legend line ctrl "운영 전"
 | 승인 문서 서명(ed25519) | 이 저장소 | 이 저장소 |
 | 쓰기 열쇠 보관과 실행, readback | 이 저장소 핸들러 | `bot-guard` 실행기 |
 
-- 기존 핸들러(`ipblock` 등)는 `bot-guard`에 같은 동작이 생기면 옮기거나 지운다(`ai-workkit/bot-guard#20`)
+- 변경을 직접 실행하는 핸들러는 `ipblock` 하나 남았다. `bot-guard`에 같은 동작(`block_ip`)이 생겼고(`ai-workkit/bot-guard#20`) `approval-gate`는 `ipblock`을 쓰지 않는다
 - 기록 형식과 제안 형식(`{action, target, reason}`)은 `bot-record` 저장소를 따른다
 
 ## 게이트가 지키는 것
@@ -105,7 +105,7 @@ legend line ctrl "운영 전"
 - 상태에 담는 값: 제안 ID, 필요한 승인 수, 기한, 카드 해시, 내용 해시, 승인자, 거절, 선점, 실행 결과, 전달 실패, 온톨로지에 보낸 결정의 수. 승인 수·기한·카드 해시는 접수 때 값을 쓴다
 - 원본 내용의 해시가 접수 때와 다르면 `ErrProposalChanged`, 원본을 읽지 못하면 `ErrProposalUnavailable`이다. 둘 다 승인 상태를 바꾸지 않는다
 - SQLite와 Postgres는 재시작 뒤에도 선점한 제안을 다시 실행하지 않는다
-- SQLite 판 1·2 파일은 `Open`이 판 3으로 올리며 제안 내용 열을 지운다. 내용 해시가 생기기 전 제안은 승인되지 않는다
+- SQLite 옛 판 파일은 `Open`이 판 5로 올린다. 판 1·2 파일에서는 제안 내용 열을 지운다. 내용 해시가 생기기 전 제안은 승인되지 않는다
 
 ```go
 states, err := sqlitestore.Open("/var/lib/bot-approval/approval.db")
@@ -366,7 +366,7 @@ gate.Register("block_ip", h)
 
 - `action_id`: `approval.approve` 또는 `approval.reject`
 - `value`: `<카드 해시 64자>:<제안 ID 1~128바이트>`. 해시가 없는 옛 형식은 400
-- 카드 전송은 아직 없다
+- 카드는 이 저장소가 보내지 않는다. `bot-runtime` 게시기가 접수 응답의 `message`를 올린다
 
 ## 승인 카드
 

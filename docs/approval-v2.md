@@ -93,7 +93,7 @@
 c, err := signer.Card(proposal) // 정의가 없으면 ErrActionDef, 인자를 못 얻으면 ErrNoActionDetail
 msg, err := card.New(c, card.View{ProposalID: proposal.ID, RequestedBy: proposal.RequestedBy, Required: 2, ExpiresAt: proposal.ExpiresAt})
 proposal.CardSHA256, err = c.SHA256()
-err = gate.Propose(ctx, proposal) // 그 뒤 msg를 보냄. 전송은 아직 없음
+err = gate.Propose(ctx, proposal) // 그 뒤 msg를 보냄. 전송은 bot-runtime 게시기가 함
 ```
 
 - 각 오류를 확인한다. 카드나 메시지를 못 만들면 제안을 접수하지 않는다
