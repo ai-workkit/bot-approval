@@ -215,7 +215,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 
 ## 서명 직전 확인 API
 
-규칙 파일에 `sign_check`를 적은 액션을 승인할 때 클릭마다 묻는다. 거절, 근거를 보이기만 하는 클릭, 이미 승인한 사람의 클릭에는 묻지 않는다. 주소와 키는 제안 API와 같다. 온톨로지에 아직 없어 이 저장소가 요청하는 형식이다.
+규칙 파일에 `sign_check`를 적은 액션을 승인할 때 클릭마다, 정책 승인 액션은 접수할 때마다 묻는다. 거절, 근거를 보이기만 하는 클릭, 이미 승인한 사람의 클릭에는 묻지 않는다. 주소와 키는 제안 API와 같다. 온톨로지 쪽 설명은 그 저장소의 `docs/design/proposals.md` 「서명 직전 확인」이다.
 
 `GET /v1/proposals/prop-0001/sign-check`
 
@@ -231,7 +231,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 - `refused`는 어긋난 규칙의 ID이고 없으면 빈 글자. `validation:`을 붙이지 않음. 거부하면 뒤의 규칙은 돌리지 않아도 됨
 - `current_sha`는 대상의 지금 커밋. 정의의 `bind_sha`가 `none`이면 빈 글자
 - `stale`은 규칙이나 커밋을 읽은 객체가 신선도 목표를 넘겼는지
-- `refused`가 있으면 `sign_rule_refused`, 커밋이 다르면 `sha_mismatch`. 그 밖에 통과가 아닌 것은 모두 `sign_check_unavailable`(무응답, 404를 포함해 200이 아닌 상태, `stale`이 참, 형식 오류)
+- `refused`가 있으면 `sign_rule_refused`, 커밋이 다르면 `sha_mismatch`. 그 밖에 통과가 아닌 것은 모두 `sign_check_unavailable`(무응답, 404를 포함해 200이 아닌 상태, `stale`이 참, 형식 오류). 정책 승인의 접수에서는 어긋난 규칙과 다른 커밋이 `invalid_proposal`, 나머지가 `proposal_unavailable`
 - 다시 시도하지 않음(요청 시간 제한 2초, 본문 256KiB 이하, 리다이렉트는 따라가지 않음). 답을 캐시하지 않음
 
 ## 결정 기록 API

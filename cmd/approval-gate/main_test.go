@@ -239,7 +239,15 @@ func (h *harness) serveOrigin(w http.ResponseWriter, r *http.Request) {
 			`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}`)
 		return
 	}
-	if h.signCheck != "" && r.URL.Path == "/v1/proposals/prop-0001/sign-check" {
+	if r.URL.Path == "/v1/proposals/review-1" {
+		_, _ = io.WriteString(w, `{"proposal_id":"review-1","action_type":"post_review_comment","action_type_version":"`+reviewVersion+`",`+
+			`"target":"pr:1","params":{"pr":"pr:1","head_sha":"`+reviewSHA+`","comments":"comments.json","summary":"요약"},`+
+			`"attachments":[{"name":"comments.json","sha256":"`+strings.Repeat("0", 64)+`","size":2}],"reason":"리뷰","bound_sha":"`+reviewSHA+`",`+
+			`"requested_by":"bot:review-bot","on_behalf_of":"person:carol","expires_at":`+strconv.FormatInt(h.expires, 10)+
+			`,"traceparent":"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}`)
+		return
+	}
+	if h.signCheck != "" && (r.URL.Path == "/v1/proposals/prop-0001/sign-check" || r.URL.Path == "/v1/proposals/review-1/sign-check") {
 		_, _ = io.WriteString(w, h.signCheck)
 		return
 	}
@@ -676,6 +684,55 @@ func TestBinary_SignCheck(t *testing.T) {
 	answer("")
 	code, body = p.approve(bob, value)
 	want(t, code, body, 200, `{"outcome":"signed","code":"","approvals":2,"required":2}`)
+	p.stop()
+	if h.badOrigin != nil {
+		t.Fatalf("온톨로지 요청 서명: %v", h.badOrigin)
+	}
+}
+
+const (
+	reviewVersion = "a664643c393e7804"
+	reviewSHA     = "0123456789abcdef0123456789abcdef01234567"
+)
+
+// 정책 승인 액션을 켜도 온톨로지가 첨부를 읽는 규칙을 돌리지 못하는 동안은 서명하지 않는다. 모두 돌린 답에만 서명한다.
+func TestBinary_PolicySignsOnlyAfterEveryRule(t *testing.T) {
+	h := newHarness(t)
+	rules := filepath.Join(t.TempDir(), "rules.json")
+	if err := os.WriteFile(rules, []byte(`{"post_review_comment":{"min_approvals":0}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.env["APPROVAL_RULES_FILE"], h.env["APPROVAL_ENVELOPE_API"] = rules, "true"
+	p := h.start(h.env)
+	try := func(checked string, stale bool, wantCode int, wantBody string) {
+		t.Helper()
+		h.mu.Lock()
+		h.signCheck = `{"proposal_id":"review-1","action_type_version":"` + reviewVersion + `","checked":` + checked +
+			`,"refused":"","current_sha":"` + reviewSHA + `","stale":` + strconv.FormatBool(stale) + `}`
+		h.mu.Unlock()
+		code, body := p.proposeID("review-1")
+		if code != wantCode || !strings.Contains(body, wantBody) {
+			t.Fatalf("%d %s, 원하는 값 %d %s\n%s", code, body, wantCode, wantBody, p.log)
+		}
+	}
+	envelope := func() int {
+		t.Helper()
+		code, _, err := p.request(http.MethodGet, service.CallerRuntime, "/v1/approvals/review-1/envelope", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	const all = `["pr_of_run","head_sha_current","paths_changed","comment_count","once_per_run"]`
+	try(`["pr_of_run","head_sha_current","once_per_run"]`, false, 503, `"proposal_unavailable"`) // 지금 온톨로지의 답
+	try(all, true, 503, `"proposal_unavailable"`)
+	if code := envelope(); code != 409 {
+		t.Fatalf("서명하지 않은 제안의 문서 %d", code)
+	}
+	try(all, false, 200, `"proposal_id":"review-1"`)
+	if code := envelope(); code != 200 || len(documents(t, h.outbox)) != 0 {
+		t.Fatalf("문서 %d, 폴더로 간 문서 %d개", code, len(documents(t, h.outbox)))
+	}
 	p.stop()
 	if h.badOrigin != nil {
 		t.Fatalf("온톨로지 요청 서명: %v", h.badOrigin)

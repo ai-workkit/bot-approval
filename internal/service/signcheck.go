@@ -35,11 +35,22 @@ type ruleRefusal struct{ id string }
 func (r ruleRefusal) Error() string { return approval.ErrSignRule.Error() + ": " + r.id }
 func (r ruleRefusal) Unwrap() error { return approval.ErrSignRule }
 
-// signRecheck는 SignChecker의 답이 승인자가 본 카드의 정의를 빠짐없이 판정한 것인지 본다.
-type signRecheck struct {
+// refusedRule은 err가 sign 단계 규칙에 어긋났다는 오류일 때 그 규칙의 ID다. 아니면 빈 값이다.
+func refusedRule(err error) string {
+	rule, _ := errors.AsType[ruleRefusal](err)
+	return rule.id
+}
+
+// signJudge는 SignChecker의 답이 카드의 정의를 빠짐없이 판정한 것인지 본다. 사람 승인과 정책 승인이 함께 쓴다.
+type signJudge struct {
 	checker SignChecker
-	card    func(approval.Proposal) (signature.Card, error)
 	files   Files
+}
+
+// signRecheck는 사람 승인의 Recheck다. 승인자가 본 카드로 판정한다.
+type signRecheck struct {
+	signJudge
+	card func(approval.Proposal) (signature.Card, error)
 }
 
 func (r signRecheck) check(ctx context.Context, p approval.Proposal) (currentSHA string, err error) {
@@ -47,6 +58,11 @@ func (r signRecheck) check(ctx context.Context, p approval.Proposal) (currentSHA
 	if err != nil {
 		return "", err
 	}
+	return r.judge(ctx, p, c, signReserve)
+}
+
+// judge는 통과했을 때만 지금 커밋을 돌려준다. 마쳤을 때 ctx의 기한까지 reserve가 남아 있어야 한다.
+func (r signJudge) judge(ctx context.Context, p approval.Proposal, c signature.Card, reserve time.Duration) (currentSHA string, err error) {
 	version := c.Action.Version
 	sub, ok := r.files.Submission(p.Action, version)
 	if !ok {
@@ -74,7 +90,7 @@ func (r signRecheck) check(ctx context.Context, p approval.Proposal) (currentSHA
 	if sub.BindSHA != bindNone && got.CurrentSHA == "" {
 		return "", errors.New("대상의 지금 커밋이 없음")
 	}
-	if end, ok := ctx.Deadline(); ok && time.Until(end) < signReserve {
+	if end, ok := ctx.Deadline(); ok && time.Until(end) < reserve {
 		return "", errors.New("확인이 늦어 서명할 시간이 모자람")
 	}
 	return got.CurrentSHA, nil

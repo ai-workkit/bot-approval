@@ -217,32 +217,34 @@ func TestSignCheck_ExpiresWhileChecking(t *testing.T) {
 	}
 }
 
+// lastLog는 마지막 요청의 로그다.
+func (f *fixture) lastLog() map[string]any {
+	f.t.Helper()
+	lines := strings.Split(strings.TrimSpace(f.log.String()), "\n")
+	var got map[string]any
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &got); err != nil {
+		f.t.Fatal(err)
+	}
+	return got
+}
+
 // 요청 로그에는 어긋난 규칙의 ID만 더한다. 정의에 없는 글자는 온톨로지가 준 것이라 남기지 않는다.
 func TestSignCheck_LogsRefusedRule(t *testing.T) {
 	f, check := boundFixture(t)
 	value := f.cardOf("prop-0001")
-	last := func() map[string]any {
-		t.Helper()
-		lines := strings.Split(strings.TrimSpace(f.log.String()), "\n")
-		var got map[string]any
-		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &got); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
 	check.got.Refused = checkRule2
 	f.approve(alice, value)
-	if got := last(); got["sign_rule"] != checkRule2 || got["code"] != "sign_rule_refused" || got["err"] != nil {
+	if got := f.lastLog(); got["sign_rule"] != checkRule2 || got["code"] != "sign_rule_refused" || got["err"] != nil {
 		t.Fatalf("로그 %v", got)
 	}
 	check.got.Refused = "secret-answer"
 	f.approve(alice, value)
-	if got := last(); got["sign_rule"] != nil || got["code"] != "sign_check_unavailable" {
+	if got := f.lastLog(); got["sign_rule"] != nil || got["code"] != "sign_check_unavailable" {
 		t.Fatalf("로그 %v", got)
 	}
 	check.got.Refused = ""
 	f.approve(alice, value)
-	if got := last(); got["sign_rule"] != nil || got["outcome"] != "recorded" {
+	if got := f.lastLog(); got["sign_rule"] != nil || got["outcome"] != "recorded" {
 		t.Fatalf("로그 %v", got)
 	}
 	if strings.Contains(f.log.String(), "secret-") {
