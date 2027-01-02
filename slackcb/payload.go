@@ -28,6 +28,7 @@ type Click struct {
 	// EvidenceSHA256은 근거를 본 뒤 누른 승인 버튼에만 있다. 카드의 버튼이면 빈 값이다.
 	EvidenceSHA256 string
 	Decision       Decision
+	Reason         string // 메뉴에서 고른 거절 이유의 코드. 거절 버튼이면 빈 값이다
 	TeamID         string // 조직 설치로 team이 null이면 user.team_id
 	UserID         string
 	DedupeKey      string // api_app_id/team/user/action_id/action_ts
@@ -47,6 +48,9 @@ type blockActions struct {
 	Actions []struct {
 		ActionID string `json:"action_id"`
 		Value    string `json:"value"`
+		Selected *struct {
+			Value string `json:"value"`
+		} `json:"selected_option"`
 		ActionTS string `json:"action_ts"`
 	} `json:"actions"`
 }
@@ -90,8 +94,19 @@ func ParseInteraction(payload []byte) (Click, error) {
 	default:
 		return Click{}, badPayload("모르는 action_id")
 	}
-	evidenceSHA256, cardSHA256, proposalID, err := card.ParseApproveValue(a.Value)
-	if err != nil || (d == Reject && evidenceSHA256 != "") {
+	var reason, evidenceSHA256, cardSHA256, proposalID string
+	var err error
+	switch {
+	case a.Selected == nil && d == Approve:
+		evidenceSHA256, cardSHA256, proposalID, err = card.ParseApproveValue(a.Value)
+	case a.Selected == nil:
+		cardSHA256, proposalID, err = card.ParseButtonValue(a.Value)
+	case d == Reject && a.Value == "":
+		reason, cardSHA256, proposalID, err = card.ParseRejectValue(a.Selected.Value)
+	default:
+		err = card.ErrBadButtonValue
+	}
+	if err != nil {
 		return Click{}, badPayload("value 형식 오류")
 	}
 	if p.User.ID == "" || a.ActionTS == "" || p.APIAppID == "" {
@@ -109,6 +124,7 @@ func ParseInteraction(payload []byte) (Click, error) {
 		CardSHA256:     cardSHA256,
 		EvidenceSHA256: evidenceSHA256,
 		Decision:       d,
+		Reason:         reason,
 		TeamID:         team,
 		UserID:         p.User.ID,
 		DedupeKey:      p.APIAppID + "/" + team + "/" + p.User.ID + "/" + a.ActionID + "/" + a.ActionTS,

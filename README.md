@@ -83,6 +83,7 @@ legend line ctrl "운영 전"
 
 ## 아직 없는 것
 
+- 거절 이유를 고르는 카드(`APPROVAL_REJECT_REASONS`)를 실행기가 받는 것. `bot-guard`와 `bot-runtime`이 템플릿 2를 받기 전에는 켤 수 없음(아래 「거절 이유」)
 - 승인 전에 보이는 근거를 누른 사람에게 보내는 `bot-runtime` 쪽. 없어서 `APPROVAL_SHOW_EVIDENCE`를 켤 수 없음
 - `post_review_comment`의 정책 승인(#15). 확인하는 코드는 있으나 온톨로지가 첨부 내용을 저장하지 않아 첨부를 읽는 규칙 둘(`paths_changed`, `comment_count`)을 돌리지 못함. 켜도 접수가 늘 `proposal_unavailable`로 거부됨
 - 실행 결과 알림(`Worker.Report` 훅만 있음). 승인 카드와 버튼 결과는 `bot-runtime` 게시기가 올림
@@ -105,7 +106,7 @@ legend line ctrl "운영 전"
 - 상태에 담는 값: 제안 ID, 필요한 승인 수, 기한, 카드 해시, 내용 해시, 승인자, 거절, 선점, 실행 결과, 전달 실패, 온톨로지에 보낸 결정의 수. 승인 수·기한·카드 해시는 접수 때 값을 쓴다
 - 원본 내용의 해시가 접수 때와 다르면 `ErrProposalChanged`, 원본을 읽지 못하면 `ErrProposalUnavailable`이다. 둘 다 승인 상태를 바꾸지 않는다
 - SQLite와 Postgres는 재시작 뒤에도 선점한 제안을 다시 실행하지 않는다
-- SQLite 옛 판 파일은 `Open`이 판 5로 올린다. 판 1·2 파일에서는 제안 내용 열을 지운다. 내용 해시가 생기기 전 제안은 승인되지 않는다
+- SQLite 옛 판 파일은 `Open`이 판 6으로 올린다. 판 1·2 파일에서는 제안 내용 열을 지운다. 내용 해시가 생기기 전 제안은 승인되지 않는다
 
 ```go
 states, err := sqlitestore.Open("/var/lib/bot-approval/approval.db")
@@ -122,13 +123,13 @@ gate := approval.New(store, nil)
 Postgres는 여러 프로세스가 같은 상태를 쓸 때 고른다.
 
 - 표는 `migrations/`의 SQL을 마이그레이션 역할로 번호순으로 먼저 적용한다. 서비스는 DDL을 실행하지 않고, 표나 열(`0002_approval_card.sql`, `0003_approval_content_hash.sql`, `0005_approval_role.sql`, `0006_approval_decisions.sql`)이 없으면 `Open`이 실패한다
-- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다. `0005_approval_role.sql`은 승인자가 클릭할 때 가졌던 역할(`role_at_decision`) 열을, `0006_approval_decisions.sql`은 결정을 온톨로지에 보내는 데 필요한 열을 더한다. `0007_approval_envelopes.sql`은 게시기가 읽을 승인 문서의 테이블을 만든다. 이 테이블은 `APPROVAL_ENVELOPE_API=true`일 때만 있어야 한다
+- `0003_approval_content_hash.sql`은 내용 해시 열을 더하고, `0004_drop_proposal_content.sql`은 제안 내용 열을 지운다. `0005_approval_role.sql`은 승인자가 클릭할 때 가졌던 역할(`role_at_decision`) 열을, `0006_approval_decisions.sql`은 결정을 온톨로지에 보내는 데 필요한 열을 더한다. `0007_approval_envelopes.sql`은 게시기가 읽을 승인 문서의 테이블을 만든다. 이 테이블은 `APPROVAL_ENVELOPE_API=true`일 때만 있어야 한다. `0008_approval_reject_reason.sql`은 거절하며 고른 이유의 열(`rejected_reason`)을 더한다
 - 열이나 표를 지우는 파일은 첫 SQL 앞에 `-- bot-migrate: contract after=<번호>`를 적는다. 없으면 배포 도구 `bot-migrate`가 적용을 거부한다([마이그레이션 계약](https://github.com/ai-workkit/bot-deploy/blob/main/docs/design/tasks/dp-migrate.md))
 - 서비스 역할에 필요한 권한
 
 | 표 | 권한 |
 |---|---|
-| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)` |
+| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)`. `APPROVAL_REJECT_REASONS=true`면 `UPDATE (rejected_reason)`도 필요 |
 | `approval_approvers` | `SELECT`, `INSERT` |
 | `approval_envelopes` | `SELECT`, `INSERT`, `DELETE`. `APPROVAL_ENVELOPE_API=true`일 때만 필요 |
 
@@ -181,6 +182,7 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 | `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`(기본). 결정을 온톨로지에 보냄. 아래 「결정 보내기」 |
 | `APPROVAL_ENVELOPE_API` | 아니오 | `true`, `false`(기본). 게시기가 실행하는 액션의 승인 문서를 저장하고 API로 내줌. 아래 「게시기가 읽는 승인 문서」 |
 | `APPROVAL_SHOW_EVIDENCE` | 아니오 | `true`, `false`(기본). 승인하기 전에 근거의 지금 값과 제안 때 값을 누른 사람에게만 보임. 아래 「승인 전에 보이는 근거」 |
+| `APPROVAL_REJECT_REASONS` | 아니오 | `true`, `false`(기본). 새로 접수하는 제안의 카드에서 이유를 골라 거절함. 아래 「거절 이유」 |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름이고 `APPROVAL_`로 시작하지 않는다
 - `_FILE`은 소유자만 읽는 일반 파일(0600)이어야 한다
@@ -265,6 +267,28 @@ APPROVAL_LISTEN=127.0.0.1:20080 APPROVAL_STORE=sqlite ... ./approval-gate
 - 볼 수 없는 근거나 바뀐 근거가 있어도 승인을 막지는 않는다. 승인 규칙, 역할 확인, 승인 문서는 켜지 않은 때와 같다
 - 근거의 값은 로그와 DB에 남기지 않는다
 - 켜기 전에 온톨로지가 `viewer`를 아는 판이어야 하고, 관문 쪽이 `confirm` 답을 누른 사람에게 보낼 수 있어야 한다. 지금 `bot-runtime`에는 그 코드가 없다. 먼저 켜면 아무도 승인할 수 없다
+
+### 거절 이유
+
+`APPROVAL_REJECT_REASONS=true`면 새로 접수하는 제안의 카드에 「거절」 버튼 대신 「거절(이유 고르기)」 메뉴가 나오고, 고르는 순간 거절된다(`card/reason.go`). 봇의 제안이 왜 틀렸는지 세려는 것이다.
+
+| 코드 | 카드의 글 |
+|---|---|
+| `wrong_target` | 대상이 틀림 |
+| `weak_evidence` | 근거가 틀리거나 모자람 |
+| `already_done` | 이미 처리함 |
+| `not_needed` | 필요 없음 |
+| `bad_timing` | 지금은 안 됨 |
+| `other` | 그 밖 |
+
+- 이 코드만 받는다. 모르는 코드는 400 `bad_request`이고 거절되지 않는다. 사람이 쓴 글은 받지 않는다
+- 이유는 `rejected_reason`에 저장하고 결정 기록의 `refusal`과 `rejected` 사건의 `bot.refusal`로 보낸다. 첫 거절의 이유만 남는다
+- 권한, 카드 해시와 제안 ID의 형식 검사는 거절 버튼과 같다
+- 이 카드는 템플릿 2다. 설정을 바꿔도 이미 올린 카드는 그때의 템플릿으로 승인, 거절, 서명된다. 정책 승인과 ID가 71바이트를 넘는 제안은 켜도 템플릿 1이다(Slack의 `option.value`가 150자까지)
+- 켜는 순서: `0008`을 적용하고 `rejected_reason`의 `UPDATE` 권한을 줌 → 온톨로지가 `rejected`의 `refusal`을 받음 → `bot-guard`와 `bot-runtime`이 템플릿 2를 받음 → 켬. 권한이 없으면 시작하지 않는다. 나머지 셋은 게이트가 알 수 없다
+- 온톨로지가 먼저가 아니면 그 결정을 `bad_request`로 거부한다. 게이트는 이유를 빼고 한 번 더 보내 거절은 남긴다. 그 거절의 이유는 이 DB와 실행 기록에만 있다
+- `bot-guard`가 먼저가 아니면 승인한 문서를 실행기가 `invalid_field`로 거부하고, `bot-runtime`이 먼저가 아니면 카드가 올라가지 않는다
+- 이 기능이 없는 판으로 되돌릴 때는 먼저 끄고, 템플릿 2로 올린 제안이 끝나기를 기다린다. 옛 판은 그 카드를 승인도 거절도 못 한다
 
 ### 결정 보내기
 
@@ -366,6 +390,7 @@ gate.Register("block_ip", h)
 
 - `action_id`: `approval.approve` 또는 `approval.reject`
 - `value`: `<카드 해시 64자>:<제안 ID 1~128바이트>`. 해시가 없는 옛 형식은 400
+- 이유를 고르는 메뉴(`static_select`)의 `action_id`도 `approval.reject`다. 고른 값은 `selected_option.value`에 `<이유 코드>:<버튼의 value>`로 온다
 - 카드는 이 저장소가 보내지 않는다. `bot-runtime` 게시기가 접수 응답의 `message`를 올린다
 
 ## 승인 카드
@@ -375,7 +400,7 @@ gate.Register("block_ip", h)
 - 동작 영역은 액션 정의와 `params`에서 만들고, 봇이 쓴 `reason`은 「신뢰 안 됨」 아래에 줄마다 `│ `를 붙여 둔다
 - 모든 글은 `plain_text`이고 보이지 않는 글자는 `\u{16진}`으로 보인다
 - Slack 상한(블록 50개, 글 합계 40000바이트)을 넘으면 `card.ErrTooLarge`다. 줄이거나 생략하지 않는다
-- 화면 문구나 배치를 바꾸면 `signature.CardTemplate`을 올린다. `TestNew_GoldenTemplate1`이 템플릿 1을 고정한다
+- 화면 문구나 배치를 바꾸면 `signature`에 새 템플릿 번호를 만든다. `TestNew_GoldenTemplate1`, `TestNew_GoldenTemplate2`가 두 템플릿을 고정한다. 둘은 거절하는 자리만 다르다
 - 카드 해시를 제안에 저장하고, 클릭과 서명 직전에 대조한다. 예는 [docs/approval-v2.md](docs/approval-v2.md) 「승인 카드」
 
 `MemDeduper`:

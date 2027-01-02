@@ -106,11 +106,18 @@ func (s *DecisionSender) send(ctx context.Context, id string) error {
 	decisions := state.Decisions()
 	for i := state.DecisionsDone; i < len(decisions); i++ {
 		var refusal string
-		err := s.api.Decide(ctx, id, decisions[i])
+		d := decisions[i]
+		err := s.api.Decide(ctx, id, d)
+		if refused, ok := errors.AsType[*DecisionRefusedError](err); ok && refused.Code == codeBadRequest && d.Kind == approval.EventRejected && d.Refusal != "" {
+			// 거절 이유를 모르는 판의 온톨로지일 수 있다. 이유 때문에 거절까지 잃지 않는다.
+			s.log.Error("온톨로지가 이유를 적은 거절을 받지 않음. 이유를 빼고 보냄", "proposal_id", id, "code", refused.Code)
+			d.Refusal = ""
+			err = s.api.Decide(ctx, id, d)
+		}
 		if refused, ok := errors.AsType[*DecisionRefusedError](err); ok {
 			// 붙들고 있으면 뒤의 결정까지 막힌다. 결정은 승인 상태에 그대로 남는다.
-			refusal = string(decisions[i].Kind) + " " + refused.Code
-			s.log.Error("온톨로지가 결정을 받지 않음. 다시 보내지 않음", "proposal_id", id, "kind", decisions[i].Kind, "code", refused.Code)
+			refusal = string(d.Kind) + " " + refused.Code
+			s.log.Error("온톨로지가 결정을 받지 않음. 다시 보내지 않음", "proposal_id", id, "kind", d.Kind, "code", refused.Code)
 		} else if err != nil {
 			return err
 		}

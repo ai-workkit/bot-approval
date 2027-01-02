@@ -195,7 +195,7 @@ func TestSchema(t *testing.T) {
 	t.Run("새 파일", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "a.db")
 		open(t, path)
-		if v := userVersion(t, path); v != 5 {
+		if v := userVersion(t, path); v != 6 {
 			t.Fatalf("user_version %d", v)
 		}
 	})
@@ -283,7 +283,7 @@ func TestOpen_UpgradesVersion1(t *testing.T) {
 	if err != nil || rec.CardSHA256 != "" || len(rec.Approvers) != 1 {
 		t.Fatalf("기존 제안: %+v %v", rec, err)
 	}
-	if v := userVersion(t, path); v != 5 {
+	if v := userVersion(t, path); v != 6 {
 		t.Fatalf("user_version %d", v)
 	}
 	p := prop("p1", 1)
@@ -296,9 +296,42 @@ func TestOpen_UpgradesVersion1(t *testing.T) {
 	}
 }
 
+// dropV6은 판 6에서 더한 열을 지운다.
+const dropV6 = "ALTER TABLE proposals DROP COLUMN rejected_reason;"
+
+// 판 5 파일의 거절은 이유가 빈 값으로 남고, 새 거절에는 이유를 적는다.
+func TestOpen_UpgradesVersion5(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	s := open(t, path)
+	for _, id := range []string{"p1", "p2"} {
+		if err := storetest.Join(t, s, storetest.NewContents()).Create(ctx, prop(id, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Reject(ctx, "p1", "lead-a", "member", "", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(dropV6 + "PRAGMA user_version = 5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, path)
+	if st, err := s.Get(ctx, "p1"); err != nil || !st.Rejected || st.RejectedReason != "" || userVersion(t, path) != 6 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if err := s.Reject(ctx, "p2", "lead-a", "member", "other", t0); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.Get(ctx, "p2"); err != nil || st.RejectedReason != "other" {
+		t.Fatalf("%+v %v", st, err)
+	}
+}
+
 // 판 3 파일의 승인은 역할이 빈 값으로 남고, 선점한 제안은 판을 올려도 다시 승인되지 않는다.
-// dropV5는 판 5에서 더한 열을 지운다.
-const dropV5 = `
+// dropV5는 판 5부터 더한 열을 지운다.
+const dropV5 = dropV6 + `
 ALTER TABLE proposals DROP COLUMN rejected_role;
 ALTER TABLE proposals DROP COLUMN delivery_failed_at;
 ALTER TABLE proposals DROP COLUMN decisions_done;
@@ -322,7 +355,7 @@ func TestOpen_UpgradesVersion4(t *testing.T) {
 	}
 	s = open(t, path)
 	ids, err := s.UnsentDecisions(ctx, "", 10)
-	if err != nil || !slices.Equal(ids, []string{"p1"}) || userVersion(t, path) != 5 {
+	if err != nil || !slices.Equal(ids, []string{"p1"}) || userVersion(t, path) != 6 {
 		t.Fatalf("올리기 전의 승인: %v %v", ids, err)
 	}
 }
@@ -344,7 +377,7 @@ func TestOpen_UpgradesVersion3(t *testing.T) {
 	}
 	s = open(t, path)
 	st, err := s.Get(ctx, "p1")
-	if err != nil || !slices.Equal(st.Approvers, []string{"lead-a"}) || !slices.Equal(st.Roles, []string{""}) || userVersion(t, path) != 5 {
+	if err != nil || !slices.Equal(st.Approvers, []string{"lead-a"}) || !slices.Equal(st.Roles, []string{""}) || userVersion(t, path) != 6 {
 		t.Fatalf("%+v %v", st, err)
 	}
 	if _, _, err := s.AddApproval(ctx, "p1", "lead-b", "member", t0); !errors.Is(err, approval.ErrAlreadyExecuted) {
@@ -397,7 +430,7 @@ func TestOpen_UpgradesVersion2(t *testing.T) {
 	if err != nil || rec.ContentSHA256 != "" || len(rec.Approvers) != 1 {
 		t.Fatalf("기존 제안: %+v %v", rec, err)
 	}
-	if v := userVersion(t, path); v != 5 {
+	if v := userVersion(t, path); v != 6 {
 		t.Fatalf("user_version %d", v)
 	}
 	stateColumnsOnly(t, path)
@@ -443,7 +476,7 @@ func stateColumnsOnly(t *testing.T, path string) {
 	want := []string{
 		"card_sha256", "claimed_at", "content_sha256", "created_at", "decision_refusal", "decisions_done",
 		"delivery_failed_at", "expires_at", "finished_at",
-		"id", "rejected_at", "rejected_by", "rejected_role", "required", "run_err",
+		"id", "rejected_at", "rejected_by", "rejected_reason", "rejected_role", "required", "run_err",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("열 %v", got)

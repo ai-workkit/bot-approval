@@ -66,9 +66,16 @@ func RunDecisions(t *testing.T, open func(t *testing.T) approval.StateStore) {
 	run("rejected_keeps_first_role", func(t *testing.T, s approval.StateStore) {
 		create(t, s, "p1", 2)
 		add(t, s, "p1", "person:a", "member", at)
-		must(t, s.Reject(ctx, "p1", "person:b", "admin", at2))
-		must(t, s.Reject(ctx, "p1", "person:c", "member", at3))
-		decisions(t, s, "p1", first, approval.Decision{Kind: approval.EventRejected, Actor: "person:b", Role: "admin", At: at2})
+		must(t, s.Reject(ctx, "p1", "person:b", "admin", "wrong_target", at2))
+		must(t, s.Reject(ctx, "p1", "person:c", "member", "other", at3))
+		decisions(t, s, "p1", first, approval.Decision{Kind: approval.EventRejected, Actor: "person:b", Role: "admin", Refusal: "wrong_target", At: at2})
+	})
+
+	run("rejected_without_reason", func(t *testing.T, s approval.StateStore) {
+		create(t, s, "p1", 2)
+		must(t, s.Reject(ctx, "p1", "person:b", "admin", "", at2))
+		must(t, s.Reject(ctx, "p1", "person:b", "admin", "other", at3))
+		decisions(t, s, "p1", approval.Decision{Kind: approval.EventRejected, Actor: "person:b", Role: "admin", At: at2})
 	})
 
 	run("sign_failed", func(t *testing.T, s approval.StateStore) {

@@ -161,14 +161,11 @@ func (r definitionRoles) shownCard(p approval.Proposal) (signature.Card, error) 
 	if err != nil {
 		return signature.Card{}, err
 	}
-	sum, err := c.SHA256()
-	if err != nil {
-		return signature.Card{}, err
-	}
-	if sum != p.CardSHA256 {
+	shown, ok := c.Shown(p.CardSHA256)
+	if !ok {
 		return signature.Card{}, approval.ErrProposalChanged
 	}
-	return c, nil
+	return shown, nil
 }
 
 func stringParams(c signature.Card) map[string]string {

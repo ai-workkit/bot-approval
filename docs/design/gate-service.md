@@ -181,13 +181,30 @@ SQLite는 스키마 판 3(#14에서 판 4, #13에서 판 5).
 - `pgstore.Open`은 이 테이블을 보지 않음. `APPROVAL_ENVELOPE_API=true`일 때만 `PrepareEnvelopes`가 테이블과 권한 셋을 확인하고 모자라면 시작하지 않음. 켜지 않은 배포는 0007과 새 권한 없이도 돎
 - SQLite는 켤 때 테이블을 만들고 스키마 판은 5 그대로. 기존 테이블이 바뀌지 않아 옛 실행 파일로 되돌려도 파일이 열림
 
+`migrations/0008_approval_reject_reason.sql`: `approval_proposals`에 `rejected_reason text NOT NULL DEFAULT ''`
+
+- 열을 더하기만 하므로 옛 코드도 그대로 돎. 앞선 거절은 빈 값. `pgstore.Open`의 확인 질의가 이 열을 읽어 0008이 빠진 DB면 시작하지 않음
+- 이유가 있을 때만 이 열을 고침. 새 권한 없이도 끈 채로 돌고 이유 없는 거절이 됨. `APPROVAL_REJECT_REASONS=true`면 시작할 때 `PrepareRejectReasons`가 권한을 봄. 클릭이 온 뒤에 알면 거절까지 실패함
+- SQLite는 스키마 판 6
+
+### 거절 이유
+
+| 정한 것 | 까닭 |
+|---|---|
+| 거절 버튼을 `static_select`로 바꾸고 고르는 순간 거절 | 클릭 한 번만 늘어남. 관문은 `view_submission`을 받지 않아 모달은 쓸 수 없음. 거절한 뒤 따로 물으면 답하지 않은 거절은 이유가 비고, 이미 보낸 결정을 고쳐야 함 |
+| `action_id`는 그대로 `approval.reject` | 관문이 `action_id`로 나누고 본문을 그대로 넘겨 고칠 것이 없음 |
+| 새 템플릿 번호 2. 1도 계속 만들고 받음 | 화면이 바뀌면 번호를 바꾼다는 규칙. 승인 상태에는 해시만 있어 `Card.Shown`이 번호마다 견줘 찾음. 새 열이 필요 없고 설정을 바꿔도 올라간 카드가 깨지지 않음 |
+| 기본은 끔 | `bot-guard`는 템플릿 1만 받고, `bot-runtime`은 카드에 모르는 필드가 있으면 올리지 않음. 두 저장소가 먼저 바뀌어야 함 |
+| 온톨로지가 이유를 거부하면 빼고 다시 보냄 | `bad_request`는 다시 보내지 않는 답이라 그대로 두면 거절 기록이 없어지고 제안이 `pending`으로 남음 |
+| 실행 기록은 `bot.refusal` | 거부 코드의 형식과 같은 snake_case. `rejected`와 `refused`는 `bot.event`로 구분함. bot-record의 새 키가 필요 없음 |
+
 ### 서비스 역할 권한
 
 `bot-deploy#24`에 넘기는 값. 이 저장소에서는 부여하지 않음.
 
 | 표 | 권한 |
 |---|---|
-| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)` |
+| `approval_proposals` | `SELECT`, `INSERT`, `UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)`. `APPROVAL_REJECT_REASONS=true`일 때만 `UPDATE (rejected_reason)`도 |
 | `approval_approvers` | `SELECT`, `INSERT` |
 | `approval_envelopes`(#52) | `SELECT`, `INSERT`, `DELETE`. `APPROVAL_ENVELOPE_API=true`일 때만 |
 
@@ -662,6 +679,7 @@ type Delivery interface {
 | `APPROVAL_SEND_DECISIONS` | 아니오 | `true`, `false`. 비우면 `false`이고 시작할 때 알림 |
 | `APPROVAL_ENVELOPE_API` | 아니오 | `true`, `false`. 비우면 `false` |
 | `APPROVAL_SHOW_EVIDENCE` | 아니오 | `true`, `false`. 비우면 `false` |
+| `APPROVAL_REJECT_REASONS` | 아니오 | `true`, `false`. 비우면 `false` |
 
 - `_ENV`는 값을 담은 다른 환경 변수의 이름. 그 이름은 `APPROVAL_`로 시작하지 않음
 - 비밀값 파일은 소유자만 읽는 일반 파일(권한의 `0077` 비트가 0). 시드는 `signature.SeedFromFile`, `signature.SeedFromEnv`를 그대로 씀
@@ -806,6 +824,12 @@ type Delivery interface {
 | 근거의 값을 카드, 로그, DB에 남기지 않음(ontology#33) | 요청 로그에 답을 넣음 | `TestEvidence_ValuesStayInTheAnswer`, `TestBinary_ShowEvidence` |
 | 바깥 글자가 Slack 문법이나 다른 줄이 되지 않음(ontology#33) | 이스케이프 삭제 | `TestNewEvidence_ExternalTextStaysText` |
 | Slack 상한을 지키고 줄인 것을 알림(ontology#33) | 상한이나 안내문 삭제 | `TestNewEvidence_FitsSlackLimits` |
+| 모르는 거절 이유 거부 | `ParseRejectValue`의 코드 확인 삭제 | `TestParseBlockAction/모르는_이유`, `TestReasons_RefusedClicks` |
+| 고른 값과 버튼 값을 섞어 읽지 않음 | `ParseInteraction`의 `a.Value == ""`나 `d == Reject` 확인 삭제 | `TestParseBlockAction` |
+| 설정을 바꿔도 올린 카드가 살아 있음 | `Shown`이 번호 하나만 봄 | `TestReasons_ShownCardsSurviveSwitch`, `TestIssue_SignsShownTemplate` |
+| 이유 때문에 거절을 잃지 않음 | 이유를 빼고 다시 보내지 않음 | `TestReasons_OldOntologyStillGetsRejection` |
+| 모자란 권한으로 켜지 않음(거절 이유) | `PrepareRejectReasons`의 권한 검사 삭제 | `TestPrepareRejectReasons_MissingGrant` |
+| Slack의 `option.value` 상한 | `MaxReasonProposalID` 확인 삭제 | `TestNew_ReasonOptionsFitSlack`, `TestReasons_LongIDKeepsButton` |
 | 권한이 넓은 비밀값 파일 거부 | 권한 검사 삭제 | `TestConfig_RejectsReadableSecretFile` |
 | 비밀값을 로그와 오류에 남기지 않음 | 오류에 읽은 값을 넣음 | `TestConfig_ErrorsHideSecrets`, `TestBinary_LogsHideSecretsAndContent` |
 | 설정 오타 거부 | 모르는 키 검사 삭제 | `TestConfig_RejectsUnknownKey` |

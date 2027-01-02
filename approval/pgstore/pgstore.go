@@ -31,7 +31,7 @@ func Open(ctx context.Context, connString string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := pool.Exec(ctx, "SELECT p.card_sha256, p.content_sha256, p.decisions_done, a.role_at_decision FROM approval_proposals p, approval_approvers a LIMIT 0"); err != nil {
+	if _, err := pool.Exec(ctx, "SELECT p.card_sha256, p.content_sha256, p.decisions_done, p.rejected_reason, a.role_at_decision FROM approval_proposals p, approval_approvers a LIMIT 0"); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("제안 표를 읽을 수 없음(연결과 migrations 적용 확인): %w", err)
 	}
@@ -79,12 +79,12 @@ func (s *Store) Get(ctx context.Context, id string) (approval.State, error) {
 	var expires, rejectedAt, claimedAt, finishedAt, failedAt int64
 	var approvedAt []int64
 	err := s.pool.QueryRow(ctx, `SELECT id, expires_at, required, card_sha256, content_sha256,
-rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done,
+rejected_by, rejected_role, rejected_reason, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done,
 ARRAY(SELECT approver FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq),
 ARRAY(SELECT role_at_decision FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq),
 ARRAY(SELECT approved_at FROM approval_approvers WHERE proposal_id = p.id ORDER BY seq)
 FROM approval_proposals p WHERE id=$1`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA256, &st.ContentSHA256,
-		&st.RejectedBy, &st.RejectedRole, &rejectedAt, &claimedAt, &finishedAt, &st.RunErr, &failedAt, &st.DecisionsDone,
+		&st.RejectedBy, &st.RejectedRole, &st.RejectedReason, &rejectedAt, &claimedAt, &finishedAt, &st.RunErr, &failedAt, &st.DecisionsDone,
 		&st.Approvers, &st.Roles, &approvedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return approval.State{}, approval.ErrUnknownProposal
@@ -149,7 +149,7 @@ VALUES ($1,$2,$3,$4,$5) ON CONFLICT (proposal_id, approver) DO NOTHING`, id, app
 	return approvals, claim, nil
 }
 
-func (s *Store) Reject(ctx context.Context, id, approver, role string, at time.Time) error {
+func (s *Store) Reject(ctx context.Context, id, approver, role, reason string, at time.Time) error {
 	return s.inTx(ctx, func(tx pgx.Tx) error {
 		_, claimed, rejected, err := lock(ctx, tx, id)
 		switch {
@@ -162,8 +162,23 @@ func (s *Store) Reject(ctx context.Context, id, approver, role string, at time.T
 		}
 		_, err = tx.Exec(ctx, "UPDATE approval_proposals SET rejected_by=$2, rejected_role=$3, rejected_at=$4 WHERE id=$1",
 			id, approver, role, at.UnixNano())
+		if err != nil || reason == "" {
+			return err // 이유가 없으면 rejected_reason의 권한이 없는 역할도 거절을 적는다
+		}
+		_, err = tx.Exec(ctx, "UPDATE approval_proposals SET rejected_reason=$2 WHERE id=$1", id, reason)
 		return err
 	})
+}
+
+func (s *Store) PrepareRejectReasons(ctx context.Context) error {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, "SELECT has_column_privilege('approval_proposals', 'rejected_reason', 'UPDATE')").Scan(&ok); err != nil {
+		return fmt.Errorf("거절 이유 열을 읽을 수 없음(0008 적용 확인): %w", err)
+	}
+	if !ok {
+		return errors.New("approval_proposals의 rejected_reason을 고칠 권한이 필요함")
+	}
+	return nil
 }
 
 // finishError는 결과를 적지 못한 제안이 없는 제안인지, 적을 수 없는 상태인지 가린다.

@@ -27,7 +27,7 @@ func (w *Worker) Handle(ctx context.Context, j Job) (approval.Result, error) {
 	case Approve:
 		res, err = w.approve(ctx, j)
 	case Reject:
-		err = w.Gate.Reject(ctx, j.Click.ProposalID, j.Approver)
+		err = w.Gate.RejectWithReason(ctx, j.Click.ProposalID, j.Approver, j.Click.Reason)
 	default:
 		err = fmt.Errorf("%w: 모르는 결정 %d", ErrBadPayload, j.Click.Decision)
 	}

@@ -75,6 +75,7 @@ spec:
             - {name: APPROVAL_SEND_DECISIONS, value: {{ .Values.sendDecisions | quote }}}
             - {name: APPROVAL_ENVELOPE_API, value: {{ .Values.envelopeAPI | quote }}}
             - {name: APPROVAL_SHOW_EVIDENCE, value: {{ .Values.showEvidence | quote }}}
+            - {name: APPROVAL_REJECT_REASONS, value: {{ .Values.rejectReasons | quote }}}
           ports:
             - {name: http, containerPort: 8080}
           livenessProbe:

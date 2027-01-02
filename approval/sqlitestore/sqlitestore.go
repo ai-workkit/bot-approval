@@ -15,7 +15,7 @@ import (
 	"github.com/ai-workkit/bot-approval/approval"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 const schema = `
 CREATE TABLE IF NOT EXISTS proposals (
@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS proposals (
     rejected_role TEXT    NOT NULL DEFAULT '',
     delivery_failed_at INTEGER NOT NULL DEFAULT 0,
     decisions_done INTEGER NOT NULL DEFAULT 0,
-    decision_refusal TEXT NOT NULL DEFAULT ''
+    decision_refusal TEXT NOT NULL DEFAULT '',
+    rejected_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS approvals (
     proposal_id TEXT    NOT NULL REFERENCES proposals(id),
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     role_at_decision TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (proposal_id, approver)
 );
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;
 `
 
 // upgradeV1은 판 1 파일에 카드 해시 열을 더한다. 그 전에 만든 제안은 해시가 비어 있어 서명되지 않는다.
@@ -77,6 +78,12 @@ ALTER TABLE proposals ADD COLUMN delivery_failed_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE proposals ADD COLUMN decisions_done INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE proposals ADD COLUMN decision_refusal TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 5;
+`
+
+// upgradeV5는 판 5 파일에 고른 거절 이유 열을 더한다. 그 전의 거절은 빈 값이다.
+const upgradeV5 = `
+ALTER TABLE proposals ADD COLUMN rejected_reason TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 6;
 `
 
 // envelopeSchema는 승인 문서를 두기로 했을 때만 만든다. 기존 테이블을 바꾸지 않아 스키마 판은 그대로이고 옛 실행 파일도 그 파일을 연다.
@@ -130,19 +137,23 @@ func (s *Store) prepare(ctx context.Context) error {
 			return err
 		}
 	case 1:
-		if _, err := tx.ExecContext(ctx, upgradeV1+upgradeV2+upgradeV3+upgradeV4); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV1+upgradeV2+upgradeV3+upgradeV4+upgradeV5); err != nil {
 			return err
 		}
 	case 2:
-		if _, err := tx.ExecContext(ctx, upgradeV2+upgradeV3+upgradeV4); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV2+upgradeV3+upgradeV4+upgradeV5); err != nil {
 			return err
 		}
 	case 3:
-		if _, err := tx.ExecContext(ctx, upgradeV3+upgradeV4); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV3+upgradeV4+upgradeV5); err != nil {
 			return err
 		}
 	case 4:
-		if _, err := tx.ExecContext(ctx, upgradeV4); err != nil {
+		if _, err := tx.ExecContext(ctx, upgradeV4+upgradeV5); err != nil {
+			return err
+		}
+	case 5:
+		if _, err := tx.ExecContext(ctx, upgradeV5); err != nil {
 			return err
 		}
 	case schemaVersion:
@@ -203,9 +214,9 @@ func (s *Store) Get(ctx context.Context, id string) (approval.State, error) {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var expires, rejectedAt, claimedAt, finishedAt, failedAt int64
 		err := tx.QueryRowContext(ctx, `SELECT id, expires_at, required, card_sha256, content_sha256,
-rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done
+rejected_by, rejected_role, rejected_reason, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done
 FROM proposals WHERE id=?`, id).Scan(&st.ID, &expires, &st.Required, &st.CardSHA256, &st.ContentSHA256,
-			&st.RejectedBy, &st.RejectedRole, &rejectedAt, &claimedAt, &finishedAt, &st.RunErr, &failedAt, &st.DecisionsDone)
+			&st.RejectedBy, &st.RejectedRole, &st.RejectedReason, &rejectedAt, &claimedAt, &finishedAt, &st.RunErr, &failedAt, &st.DecisionsDone)
 		if errors.Is(err, sql.ErrNoRows) {
 			return approval.ErrUnknownProposal
 		}
@@ -294,7 +305,7 @@ func (s *Store) AddApproval(ctx context.Context, id, approver, role string, at t
 	return approvals, claimed, nil
 }
 
-func (s *Store) Reject(ctx context.Context, id, approver, role string, at time.Time) error {
+func (s *Store) Reject(ctx context.Context, id, approver, role, reason string, at time.Time) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		var claimedAt, rejectedAt int64
 		err := tx.QueryRowContext(ctx, "SELECT claimed_at, rejected_at FROM proposals WHERE id=?", id).Scan(&claimedAt, &rejectedAt)
@@ -310,10 +321,13 @@ func (s *Store) Reject(ctx context.Context, id, approver, role string, at time.T
 		case rejectedAt != 0:
 			return nil
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE proposals SET rejected_by=?, rejected_role=?, rejected_at=? WHERE id=?", approver, role, at.UnixNano(), id)
+		_, err = tx.ExecContext(ctx, "UPDATE proposals SET rejected_by=?, rejected_role=?, rejected_reason=?, rejected_at=? WHERE id=?", approver, role, reason, at.UnixNano(), id)
 		return err
 	})
 }
+
+// PrepareRejectReasons는 할 일이 없다. 열은 Open이 만들고 SQLite에는 열 권한이 없다.
+func (s *Store) PrepareRejectReasons(context.Context) error { return nil }
 
 func (s *Store) Finish(ctx context.Context, id string, runErr error, at time.Time) error {
 	var msg string

@@ -25,6 +25,7 @@ type Event struct {
 	Proposal  Proposal
 	Actor     string // 누른 사람. proposed면 RequestedBy, 정책 승인이면 PolicyPrefix로 시작
 	Role      string // approval·rejected에서 클릭할 때 확인한 역할. 역할을 보지 않았으면 빈 값
+	Reason    string // rejected에서 고른 이유의 코드. 없으면 빈 값
 	Approvals int
 	Start     time.Time
 	End       time.Time // executed·failed는 Check 시작부터 Run 끝까지, 나머지는 Start와 같음

@@ -77,6 +77,8 @@ func prepareOutbox(context.Context, *slog.Logger) error {
 type stateStore interface {
 	approval.StateStore
 	approval.EnvelopeStore
+	// PrepareRejectReasons는 거절 이유를 적을 수 있는지 본다. 클릭이 온 뒤에 알면 거절까지 실패한다.
+	PrepareRejectReasons(ctx context.Context) error
 }
 
 func openStore(ctx context.Context, cfg service.Config, dsn string) (stateStore, func() error, error) {
@@ -138,6 +140,11 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 		}
 		envelopes = states
 	}
+	if cfg.RejectReasons {
+		if err := states.PrepareRejectReasons(ctx); err != nil {
+			return err
+		}
+	}
 	delivery, err := service.NewDirDelivery(cfg.OutboxDir)
 	if err != nil {
 		return err
@@ -170,7 +177,7 @@ func run(ctx context.Context, log *slog.Logger) (err error) {
 	sender := service.NewDecisionSender(states, source, log)
 	handler, err := service.New(service.Deps{
 		States: states, Source: source, Issues: source, Roles: source, Sign: source, Policy: service.NewPolicyChecker(source, files), Signer: signer, Files: files, Recorder: recorder,
-		AppID: cfg.SlackAppID, CallerKeys: secrets.CallerKeys, Delivery: delivery, Envelopes: envelopes, Evidence: evidence, Log: log, Decided: sender.Wake,
+		AppID: cfg.SlackAppID, CallerKeys: secrets.CallerKeys, Delivery: delivery, Envelopes: envelopes, Evidence: evidence, Reasons: cfg.RejectReasons, Log: log, Decided: sender.Wake,
 	})
 	if err != nil {
 		return configError{err}

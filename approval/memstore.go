@@ -65,7 +65,7 @@ func (m *MemStore) AddApproval(_ context.Context, id, approver, role string, _ t
 	return len(r.Approvers), r.Claimed, nil
 }
 
-func (m *MemStore) Reject(_ context.Context, id, approver, _ string, _ time.Time) error {
+func (m *MemStore) Reject(_ context.Context, id, approver, _, _ string, _ time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.recs[id]

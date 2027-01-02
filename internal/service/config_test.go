@@ -126,6 +126,16 @@ func TestConfig_ShowEvidenceIsOptIn(t *testing.T) {
 	}
 }
 
+func TestConfig_RejectReasonsIsOptIn(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		env := validEnv(t)
+		env["APPROVAL_REJECT_REASONS"] = value
+		if c, _, err := loadAll(t, env); err != nil || c.RejectReasons != want {
+			t.Errorf("%q: %v %v", value, c.RejectReasons, err)
+		}
+	}
+}
+
 func TestConfig_RejectsBadValues(t *testing.T) {
 	cases := [][2]string{
 		{"APPROVAL_STORE", "memory"},
