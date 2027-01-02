@@ -255,8 +255,13 @@ func TestVectors_VerifyCodes(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if code != v.Expect {
-				t.Fatalf("%s, 기대 %s", code, v.Expect)
+			want := v.Expect
+			if v.Name == "card_template 2" {
+				// 벡터의 원본(bot-guard)은 아직 템플릿 1만 받는다. 여기서는 2도 받지만, 이 벡터의 해시는 템플릿 1의 것이라 거부한다.
+				want = codeCardMismatch
+			}
+			if code != want {
+				t.Fatalf("%s, 기대 %s", code, want)
 			}
 			if err != nil && !reflect.DeepEqual(got, Verified{}) {
 				t.Fatalf("거부했는데 문서를 돌려줌: %+v", got)

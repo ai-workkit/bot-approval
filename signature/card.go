@@ -11,8 +11,15 @@ import (
 
 // 승인 카드의 정규 표현과 해시. 바이트 규칙은 bot-guard `docs/design/tasks/bg-v2x.md` 「카드 정규 표현」.
 
-// CardTemplate은 카드에 담는 값, 키 순서, 화면 문구·배치의 판 번호다. 하나라도 바꾸면 올린다.
-const CardTemplate = 1
+// 카드에 담는 값, 키 순서, 화면 문구·배치의 판 번호다. 하나라도 바꾸면 새 번호를 만든다.
+// 담는 값과 키 순서는 두 번호가 같고 거절하는 자리만 다르다.
+const (
+	CardTemplate        = 1 // 거절 버튼
+	CardTemplateReasons = 2 // 이유를 골라 거절하는 메뉴
+)
+
+// cardTemplates는 서명하고 검증할 수 있는 번호다.
+var cardTemplates = []int64{CardTemplate, CardTemplateReasons}
 
 // CardDomain은 카드 해시 앞에 붙는 도메인 접두사다.
 const CardDomain = "ai-workkit/approval-card\x00"
@@ -134,7 +141,7 @@ type CardUntrusted struct {
 	Reason string `json:"reason"`
 }
 
-// NewCard는 정의 순서로 파라미터를 놓아 카드를 만든다. 정의에 없거나 겹치는 파라미터가 있으면 ErrCard다.
+// NewCard는 정의 순서로 파라미터를 놓아 템플릿이 CardTemplate인 카드를 만든다. 정의에 없거나 겹치는 파라미터가 있으면 ErrCard다.
 // 승인자가 보지 못한 값을 카드에서 조용히 빼지 않는다.
 func NewCard(def ActionDef, in CardInput) (Card, error) {
 	given := make(map[string]Param, len(in.Params))
@@ -170,6 +177,17 @@ func NewCard(def ActionDef, in CardInput) (Card, error) {
 // Canonical은 해시를 계산하는 바이트다. UTF-8이 아닌 문자열은 오류다.
 func (c Card) Canonical() ([]byte, error) {
 	return json.Marshal(c)
+}
+
+// Shown은 c와 값이 같고 해시가 sum인 카드다. 맞는 템플릿이 없으면 false다.
+// 승인 상태에는 해시만 있어, 템플릿을 바꾸기 전에 보여 준 카드도 이렇게 찾는다.
+func (c Card) Shown(sum string) (Card, bool) {
+	for _, c.Template = range cardTemplates {
+		if got, err := c.SHA256(); err == nil && got == sum {
+			return c, true
+		}
+	}
+	return Card{}, false
 }
 
 // SHA256은 CardDomain을 붙인 정규 표현의 해시(소문자 16진 64자)다.

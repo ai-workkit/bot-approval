@@ -276,6 +276,69 @@ func TestSigner_Card(t *testing.T) {
 	}
 }
 
+func templateHash(t *testing.T, p approval.Proposal, template int64) string {
+	t.Helper()
+	c, err := testSigner(t).Card(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Template = template
+	sum, err := c.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sum
+}
+
+// 보여 준 카드의 템플릿으로 서명한다. 1로 접수한 제안은 2를 쓰기 시작한 뒤에도 1이고, 검증기는 문서의 번호로 카드를 다시 만든다.
+func TestIssue_SignsShownTemplate(t *testing.T) {
+	for _, template := range []int64{CardTemplate, CardTemplateReasons} {
+		rec := record()
+		rec.Proposal.CardSHA256 = templateHash(t, rec.Proposal, template)
+		env, err := testSigner(t).Issue(rec, t0)
+		if err != nil {
+			t.Fatalf("템플릿 %d: %v", template, err)
+		}
+		if p := decodeAndVerify(t, env); p.CardTemplate != template || p.CardSHA256 != rec.Proposal.CardSHA256 {
+			t.Fatalf("템플릿 %d의 문서: %+v", template, p)
+		}
+		v := testVerifier(t, func(c *VerifierConfig) { c.Actions = testDefs(t) })
+		if _, err := v.Verify(env, t0); err != nil {
+			t.Fatalf("템플릿 %d 검증: %v", template, err)
+		}
+		// 번호만 바꿔 다시 서명한 문서는 카드가 맞지 않는다.
+		p := decodeAndVerify(t, env)
+		p.CardTemplate = CardTemplate + CardTemplateReasons - template
+		env, err = testSigner(t).Sign(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var verr *VerifyError
+		if _, err := v.Verify(env, t0); !errors.As(err, &verr) || verr.Code != codeCardMismatch {
+			t.Fatalf("번호를 바꾼 문서: %v", err)
+		}
+	}
+	rec := record()
+	rec.Proposal.CardSHA256 = templateHash(t, rec.Proposal, 3)
+	if env, err := testSigner(t).Issue(rec, t0); !errors.Is(err, approval.ErrCardMismatch) || env != nil {
+		t.Fatalf("모르는 템플릿에 서명함: %v", err)
+	}
+}
+
+// 번호 말고는 정규 표현이 같다.
+func TestCard_TemplatesDifferOnlyInNumber(t *testing.T) {
+	c, err := testSigner(t).Card(record().Proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, _ := c.Canonical()
+	c.Template = CardTemplateReasons
+	two, _ := c.Canonical()
+	if want := strings.Replace(string(one), `{"template":1,`, `{"template":2,`, 1); string(two) != want || string(one) == want {
+		t.Fatalf("\n%s\n%s", one, two)
+	}
+}
+
 // changedTTL은 카드를 만든 뒤 ttl이 바뀐 ActionSource를 가진 서명기다.
 func changedTTL(t *testing.T) *Signer {
 	t.Helper()

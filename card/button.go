@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	// ActionApprove·ActionReject는 카드 버튼의 action_id다.
+	// ActionApprove·ActionReject는 카드 버튼의 action_id다. 이유를 고르는 메뉴도 ActionReject를 쓴다.
 	ActionApprove = "approval.approve"
 	ActionReject  = "approval.reject"
 

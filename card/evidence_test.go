@@ -97,7 +97,7 @@ func TestNewEvidence_Golden(t *testing.T) {
 			`name: "pay"`,
 			"값을 받지 못한 속성(가림이나 큰 값): owner_login",
 		),
-		{Type: "actions", Elements: []Button{{
+		{Type: "actions", Elements: []Element{{
 			Type: "button", Text: Text{Type: "plain_text", Text: "근거를 확인했고 승인"}, ActionID: "approval.approve",
 			Value: "evidence:" + sum + ":" + v.CardSHA256 + ":prop-0001",
 		}}},
