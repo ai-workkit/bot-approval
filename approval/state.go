@@ -34,6 +34,7 @@ type State struct {
 	// 아래는 Decisions와 보내는 쪽이 쓴다. 일어나지 않은 일의 시각은 제로값이다.
 	ApprovedAt       []time.Time // Approvers와 같은 순서
 	RejectedRole     string
+	RejectedReason   string // 고른 이유의 코드. 없으면 빈 값
 	RejectedAt       time.Time
 	FinishedAt       time.Time
 	DeliveryFailedAt time.Time
@@ -46,7 +47,7 @@ type StateStore interface {
 	Create(ctx context.Context, s State) error
 	Get(ctx context.Context, id string) (State, error)
 	AddApproval(ctx context.Context, id, approver, role string, at time.Time) (approvals int, claimed bool, err error)
-	Reject(ctx context.Context, id, approver, role string, at time.Time) error
+	Reject(ctx context.Context, id, approver, role, reason string, at time.Time) error
 	Finish(ctx context.Context, id string, runErr error, at time.Time) error
 	// FailDelivery는 서명한 승인 문서를 실행기 쪽으로 넘기지 못했다고 적는다. 서명을 마친 제안에 한 번만 적을 수 있다.
 	FailDelivery(ctx context.Context, id string, at time.Time) error

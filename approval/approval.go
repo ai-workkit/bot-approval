@@ -360,6 +360,11 @@ func (g *Gate) refuse(ctx context.Context, p Proposal, actor string, approvals i
 
 // Reject는 거절 버튼 콜백이다. 허용된 승인자만 거절할 수 있다.
 func (g *Gate) Reject(ctx context.Context, id, approver string) error {
+	return g.RejectWithReason(ctx, id, approver, "")
+}
+
+// RejectWithReason은 고른 이유의 코드를 함께 남기는 Reject다. 코드는 호출자가 확인한 값이고, 빈 값이면 이유가 없다.
+func (g *Gate) RejectWithReason(ctx context.Context, id, approver, reason string) error {
 	rec, err := g.store.Get(ctx, id)
 	if err != nil {
 		return err
@@ -382,12 +387,15 @@ func (g *Gate) Reject(ctx context.Context, id, approver string) error {
 		return err
 	}
 	at := g.now()
-	if err := g.store.Reject(ctx, id, approver, role, at); err != nil {
+	if err := g.store.Reject(ctx, id, approver, role, reason, at); err != nil {
 		if refusal(err) {
 			g.refuse(ctx, p, approver, approvals, err)
 		}
 		return err
 	}
-	g.emit(ctx, Event{Kind: EventRejected, Proposal: p, Actor: approver, Role: role, Approvals: approvals, Start: at, End: at})
+	if rec.Rejected {
+		reason = "" // 저장소가 첫 거절을 그대로 두므로 그 이유도 바뀌지 않는다
+	}
+	g.emit(ctx, Event{Kind: EventRejected, Proposal: p, Actor: approver, Role: role, Reason: reason, Approvals: approvals, Start: at, End: at})
 	return nil
 }

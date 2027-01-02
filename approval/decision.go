@@ -12,7 +12,7 @@ type Decision struct {
 	Kind    EventKind // approval, rejected, signed, failed
 	Actor   string    // approval과 rejected
 	Role    string    // 클릭할 때 확인한 역할. 정책 승인이면 빈 값
-	Refusal string    // failed의 이유
+	Refusal string    // failed의 이유, rejected에서 고른 이유. 고르지 않았으면 빈 값
 	At      time.Time
 }
 
@@ -26,7 +26,7 @@ func (s State) Decisions() []Decision {
 	}
 	switch {
 	case s.Rejected:
-		out = append(out, Decision{Kind: EventRejected, Actor: s.RejectedBy, Role: s.RejectedRole, At: s.RejectedAt})
+		out = append(out, Decision{Kind: EventRejected, Actor: s.RejectedBy, Role: s.RejectedRole, Refusal: s.RejectedReason, At: s.RejectedAt})
 	case s.Finished && s.RunErr != "":
 		// 발급기를 단 게이트가 선점 뒤에 실패하는 일은 서명뿐이다. 오류 문구에는 값이 섞일 수 있어 보내지 않는다.
 		out = append(out, Decision{Kind: EventFailed, Refusal: refusalSignFailed, At: s.FinishedAt})

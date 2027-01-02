@@ -39,6 +39,7 @@ secrets:
 sendDecisions: false
 envelopeAPI: false
 showEvidence: false
+rejectReasons: false
 
 # bot-guard가 읽을 승인 문서. existingClaim을 비우면 차트가 만듦
 outbox:

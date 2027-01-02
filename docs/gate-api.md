@@ -52,7 +52,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 - ID는 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`
 - 제안이 원본에 커밋된 뒤에 부름
 
-201(새 접수)과 200(같은 제안을 다시 접수)의 본문은 같다. `message`는 Slack 메시지 본문(`text`, `blocks`)이고 게시기가 그대로 올린다.
+201(새 접수)과 200(같은 제안을 다시 접수)의 본문은 같다. `message`는 Slack 메시지 본문(`text`, `blocks`)이고 게시기가 그대로 올린다. `APPROVAL_REJECT_REASONS=true`면 마지막 블록의 거절하는 요소가 `static_select`다. 모르는 필드를 거부하는 쪽은 켜기 전에 이 저장소의 `card` 패키지를 올려야 한다.
 
 ```json
 {"proposal_id":"prop-0001","card_sha256":"<64자>","message":{"text":"승인 요청: create_issue","blocks":[]}}
@@ -71,6 +71,7 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 ## POST /v1/interactions
 
 - 본문 256KiB 이하: Slack `block_actions` payload JSON 그대로(Socket Mode 메시지의 `payload` 값). 고치지 않고 넘김
+- 거절 이유를 고르는 메뉴의 클릭도 같음. `action_id`는 `approval.reject`이고 값은 `actions[0].selected_option.value`의 `<이유 코드>:<버튼의 value>`. 모르는 코드는 400 `bad_request`
 - 요청 안에서 끝까지 처리함. 부른 쪽이 먼저 끊어도 서명과 전달은 마치고, 결과는 다시 보낸 요청의 `refused`로 알 수 있음
 
 200의 본문:
@@ -247,13 +248,14 @@ v1=c8263598c62697c16545eac665caa2de01bf087e1475f011314644d0122b812e
 | `kind` | 때 | 함께 보내는 값 |
 |---|---|---|
 | `approval` | 승인을 기록함 | `actor`, `role`. 정책 승인이면 `actor`(`policy:<액션>@<버전>`)만 |
-| `rejected` | 거절을 기록함 | `actor`, `role` |
+| `rejected` | 거절을 기록함 | `actor`, `role`. 카드에서 이유를 골랐으면 `refusal`(`wrong_target`, `weak_evidence`, `already_done`, `not_needed`, `bad_timing`, `other`) |
 | `signed` | 승인 문서에 서명함 | 없음 |
 | `failed` | 서명이나 전달에 실패함 | `refusal`(`sign_failed`, `delivery_failed`) |
 
 - `at`은 DB에 결정을 적은 시각(Unix 초). 다시 보내도 같은 값
 - 200이고 본문에 `status`가 있어야 기록한 것으로 봄
 - 다시 보내지 않는 답: 400 `bad_request`, 404 `unknown_proposal`, 409 `proposal_closed`, 413 `too_large`. 상태와 코드가 모두 맞아야 함. 이 API가 없는 판의 온톨로지나 프록시의 404로 결정을 버리지 않으려는 것
+- 이유를 적은 `rejected`에 `bad_request`가 오면 `refusal`을 빼고 한 번 더 보냄. `rejected`의 `refusal`을 모르는 판의 온톨로지도 거절은 기록함. 이유를 남기려면 온톨로지를 먼저 배포한 뒤 `APPROVAL_REJECT_REASONS`를 켬
 - 그 밖은 다시 보냄(요청 시간 제한 2초, 리다이렉트는 따라가지 않음)
 - 거부한 클릭, 접수, 만료는 보내지 않음
 

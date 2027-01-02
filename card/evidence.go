@@ -115,7 +115,7 @@ func NewEvidence(v EvidenceView, evidence []Evidence) (Message, error) {
 		blocks = append(blocks, sections([]string{evidenceBoundaryText})...)
 		blocks = append(blocks, sections(lines)...)
 	}
-	blocks = append(blocks, Block{Type: "actions", Elements: []Button{{
+	blocks = append(blocks, Block{Type: "actions", Elements: []Element{{
 		Type: "button", Text: plain("근거를 확인했고 승인"), ActionID: ActionApprove,
 		Value: ConfirmValue(sum, ButtonValue(v.CardSHA256, v.ProposalID)),
 	}}})

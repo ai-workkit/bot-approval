@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -131,7 +132,7 @@ func (p Payload) validate(maxTTLSecs int64) *violation {
 		return v
 	}
 	switch {
-	case p.CardTemplate != CardTemplate:
+	case !slices.Contains(cardTemplates, p.CardTemplate):
 		return &violation{"card_template", "unsupported"}
 	case !isHex(p.CardSHA256, 64):
 		return &violation{"card_sha256", "format"}

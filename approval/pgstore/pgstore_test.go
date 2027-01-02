@@ -282,7 +282,7 @@ func TestOverlap_RejectWaitsForClaim(t *testing.T) {
 	var err1, err2 error
 	overlap(t, dsn,
 		func() { _, _, err1 = s.AddApproval(ctx, "p1", "lead-a", "", t0) },
-		func() { err2 = s.Reject(ctx, "p1", "lead-b", "", t0) })
+		func() { err2 = s.Reject(ctx, "p1", "lead-b", "", "", t0) })
 	if err1 != nil || !errors.Is(err2, approval.ErrAlreadyExecuted) {
 		t.Fatalf("승인 %v, 겹친 거절 %v", err1, err2)
 	}
@@ -411,7 +411,7 @@ func TestMigrations_OldRowIsRefused(t *testing.T) {
 (id, action, target, reason, requested_by, bound_sha, expires_at, required, trace_parent, created_at)
 VALUES ('old', '%s', '%s', '%s', '%s', '%s', %d, 1, '%s', 1)`,
 		old.Action, old.Target, old.Reason, old.RequestedBy, old.BoundSHA, old.ExpiresAt.UnixNano(), old.TraceParent))
-	apply(t, dsn, "0003_approval_content_hash.sql", "0005_approval_role.sql", "0006_approval_decisions.sql")
+	apply(t, dsn, "0003_approval_content_hash.sql", "0005_approval_role.sql", "0006_approval_decisions.sql", "0008_approval_reject_reason.sql")
 
 	s := open(t, dsn)
 	c := storetest.NewContents()
@@ -467,7 +467,7 @@ func TestServiceRole_DocumentedGrants(t *testing.T) {
 		dsn := newDB(t)
 		exec1(t, dsn, `DO $$ BEGIN CREATE ROLE gate_test LOGIN PASSWORD 'gate'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 GRANT SELECT, INSERT ON approval_proposals, approval_approvers TO gate_test;
-GRANT UPDATE (rejected_by, rejected_role, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)
+GRANT UPDATE (rejected_by, rejected_role, rejected_reason, rejected_at, claimed_at, finished_at, run_err, delivery_failed_at, decisions_done, decision_refusal)
     ON approval_proposals TO gate_test`)
 		cfg, err := pgxpool.ParseConfig(dsn)
 		if err != nil {
@@ -509,7 +509,7 @@ WHERE table_name = 'approval_proposals'`)
 	want := []string{
 		"card_sha256", "claimed_at", "content_sha256", "created_at", "decision_refusal", "decisions_done",
 		"delivery_failed_at", "expires_at", "finished_at",
-		"id", "rejected_at", "rejected_by", "rejected_role", "required", "run_err",
+		"id", "rejected_at", "rejected_by", "rejected_reason", "rejected_role", "required", "run_err",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("열 %v", got)
@@ -709,16 +709,16 @@ func TestRestart_EnvelopeStays(t *testing.T) {
 	}
 }
 
-const envelopeFreeMigrations = 6 // 0007 전
+const envelopeMigration = 7 // 0007
 
 // 0007이 없어도 끈 채로는 시작하고, 켜면 시작하지 않는다.
 func TestPrepareEnvelopes_WithoutTable(t *testing.T) {
 	dsn := emptyDB(t)
 	files, err := filepath.Glob("../../migrations/*.sql")
-	if err != nil || len(files) <= envelopeFreeMigrations {
+	if err != nil || len(files) < envelopeMigration {
 		t.Fatalf("파일 %d개 %v", len(files), err)
 	}
-	for _, f := range files[:envelopeFreeMigrations] {
+	for _, f := range slices.Delete(files, envelopeMigration-1, envelopeMigration) {
 		apply(t, dsn, filepath.Base(f))
 	}
 	if err := open(t, dsn).PrepareEnvelopes(ctx); err == nil || !strings.Contains(err.Error(), "0007") {
@@ -767,5 +767,40 @@ func TestPrepareEnvelopes_MissingGrant(t *testing.T) {
 		if err := openAs(t, newDB(t), role, grants).PrepareEnvelopes(ctx); err == nil || !strings.Contains(err.Error(), "권한") {
 			t.Errorf("%q만 있는데 켬: %v", grants, err)
 		}
+	}
+}
+
+// 권한을 주기 전에는 켜지 않는다. 끈 채로는 시작하고, 이유 없는 거절은 그대로 적는다.
+func TestPrepareRejectReasons_MissingGrant(t *testing.T) {
+	dsn := newDB(t)
+	s := openAs(t, dsn, "gate_reasons", "")
+	if err := s.PrepareRejectReasons(ctx); err == nil || !strings.Contains(err.Error(), "권한") {
+		t.Fatalf("권한 없이 켬: %v", err)
+	}
+	if err := storetest.Join(t, s, storetest.NewContents()).Create(ctx, prop("p1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reject(ctx, "p1", "lead-a", "member", "", t0); err != nil {
+		t.Fatalf("이유 없는 거절: %v", err)
+	}
+	exec1(t, dsn, "GRANT UPDATE (rejected_reason) ON approval_proposals TO gate_reasons")
+	if err := s.PrepareRejectReasons(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 0008이 빠진 DB에서는 시작하지 않는다.
+func TestOpen_WithoutRejectReason(t *testing.T) {
+	dsn := emptyDB(t)
+	files, err := filepath.Glob("../../migrations/*.sql")
+	if err != nil || len(files) < 8 {
+		t.Fatalf("파일 %d개 %v", len(files), err)
+	}
+	for _, f := range files[:7] {
+		apply(t, dsn, filepath.Base(f))
+	}
+	if s, err := Open(ctx, dsn); err == nil {
+		s.Close()
+		t.Fatal("rejected_reason 열 없는 DB를 받음")
 	}
 }

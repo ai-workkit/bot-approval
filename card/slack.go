@@ -2,7 +2,7 @@
 //
 // 모든 글은 plain_text라 링크·굵은 글씨·멘션 표기가 글자 그대로 나온다. 바깥에서 온 문자열은
 // 보이지 않는 글자를 바꿔 쓰고, 값의 줄은 `│ `로 시작하거나 라벨 뒤에만 온다.
-// 문구, 순서, 이스케이프를 바꾸면 signature.CardTemplate을 올린다.
+// 문구, 순서, 이스케이프를 바꾸면 signature의 템플릿 번호를 새로 만든다.
 package card
 
 import (
@@ -44,10 +44,10 @@ type Message struct {
 
 // Block은 이 카드가 쓰는 Block Kit 블록이다.
 type Block struct {
-	Type     string   `json:"type"`
-	Text     *Text    `json:"text,omitzero"`
-	Expand   bool     `json:"expand,omitzero"`
-	Elements []Button `json:"elements,omitzero"`
+	Type     string    `json:"type"`
+	Text     *Text     `json:"text,omitzero"`
+	Expand   bool      `json:"expand,omitzero"`
+	Elements []Element `json:"elements,omitzero"`
 }
 
 // Text는 plain_text 객체다.
@@ -57,12 +57,20 @@ type Text struct {
 	Emoji bool   `json:"emoji"`
 }
 
-// Button은 actions 블록의 버튼이다.
-type Button struct {
-	Type     string `json:"type"`
-	Text     Text   `json:"text"`
-	ActionID string `json:"action_id"`
-	Value    string `json:"value"`
+// Element는 actions 블록의 버튼이나 고르는 메뉴다. 버튼은 Text와 Value를, 메뉴는 Placeholder와 Options를 쓴다.
+type Element struct {
+	Type        string   `json:"type"`
+	Text        Text     `json:"text,omitzero"`
+	Placeholder *Text    `json:"placeholder,omitzero"`
+	ActionID    string   `json:"action_id"`
+	Value       string   `json:"value,omitzero"`
+	Options     []Option `json:"options,omitzero"`
+}
+
+// Option은 메뉴의 항목 하나다.
+type Option struct {
+	Text  Text   `json:"text"`
+	Value string `json:"value"`
 }
 
 func plain(s string) Text { return Text{Type: "plain_text", Text: s} }
@@ -76,6 +84,13 @@ func New(c signature.Card, v View) (Message, error) {
 	value := ButtonValue(sum, v.ProposalID)
 	if _, _, err := ParseButtonValue(value); err != nil {
 		return Message{}, fmt.Errorf("제안 ID를 버튼에 담을 수 없음: %w", err)
+	}
+	reject := Element{Type: "button", Text: plain("거절"), ActionID: ActionReject, Value: value}
+	if c.Template == signature.CardTemplateReasons {
+		if len(v.ProposalID) > MaxReasonProposalID {
+			return Message{}, fmt.Errorf("제안 ID를 메뉴에 담을 수 없음: %w", ErrBadButtonValue)
+		}
+		reject = rejectMenu(value)
 	}
 	title := "승인 요청: " + escapeInline(c.Action.ID)
 	header := plain(title)
@@ -91,9 +106,8 @@ func New(c signature.Card, v View) (Message, error) {
 		"기한: "+v.ExpiresAt.UTC().Format(time.RFC3339),
 		"카드 해시: "+sum)
 	blocks = append(blocks, sections(progress)...)
-	blocks = append(blocks, Block{Type: "actions", Elements: []Button{
-		{Type: "button", Text: plain("승인"), ActionID: ActionApprove, Value: value},
-		{Type: "button", Text: plain("거절"), ActionID: ActionReject, Value: value},
+	blocks = append(blocks, Block{Type: "actions", Elements: []Element{
+		{Type: "button", Text: plain("승인"), ActionID: ActionApprove, Value: value}, reject,
 	}})
 	if err := checkLimits(blocks); err != nil {
 		return Message{}, err
@@ -109,6 +123,9 @@ func checkLimits(blocks []Block) error {
 		}
 		for _, e := range b.Elements {
 			total += len(e.Text.Text)
+			for _, o := range e.Options {
+				total += len(o.Text.Text)
+			}
 		}
 	}
 	if len(blocks) > maxBlocks || total > maxTotalBytes {

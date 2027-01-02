@@ -739,32 +739,37 @@ func TestBinary_PolicySignsOnlyAfterEveryRule(t *testing.T) {
 	}
 }
 
-// decided는 결정 기록 API가 받은 결정의 종류와 사람이다. n개가 될 때까지 기다린다.
-func (h *harness) decided(n int) []string {
-	h.t.Helper()
+// waitDecisions는 결정 기록 API가 받은 본문이다. n개가 될 때까지 기다린다.
+func (h *harness) waitDecisions(n int) []string {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		h.mu.Lock()
 		bodies := slices.Clone(h.decisions)
 		h.mu.Unlock()
 		if len(bodies) >= n || time.Now().After(deadline) {
-			var out []string
-			for _, body := range bodies {
-				var d struct {
-					Kind  string `json:"kind"`
-					Actor string `json:"actor"`
-					Role  string `json:"role"`
-					At    int64  `json:"at"`
-				}
-				if err := json.Unmarshal([]byte(body), &d, json.RejectUnknownMembers(true)); err != nil || d.At < time.Now().Add(-time.Hour).Unix() {
-					h.t.Fatalf("결정 본문 %s %v", body, err)
-				}
-				out = append(out, strings.TrimSpace(d.Kind+" "+d.Actor+" "+d.Role))
-			}
-			return out
+			return bodies
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// decided는 결정 기록 API가 받은 결정의 종류와 사람이다. n개가 될 때까지 기다린다.
+func (h *harness) decided(n int) []string {
+	h.t.Helper()
+	var out []string
+	for _, body := range h.waitDecisions(n) {
+		var d struct {
+			Kind  string `json:"kind"`
+			Actor string `json:"actor"`
+			Role  string `json:"role"`
+			At    int64  `json:"at"`
+		}
+		if err := json.Unmarshal([]byte(body), &d, json.RejectUnknownMembers(true)); err != nil || d.At < time.Now().Add(-time.Hour).Unix() {
+			h.t.Fatalf("결정 본문 %s %v", body, err)
+		}
+		out = append(out, strings.TrimSpace(d.Kind+" "+d.Actor+" "+d.Role))
+	}
+	return out
 }
 
 func (h *harness) setDown(down bool) {
@@ -853,6 +858,38 @@ func TestBinary_EnvelopeAPI(t *testing.T) {
 	code, body = read(p, service.CallerOntology)
 	want(t, code, body, 403, `{"code":"wrong_caller"}`)
 	p.stop()
+}
+
+// 켜면 카드에서 고른 이유가 결정 기록까지 간다. 켜지 않으면 카드가 전과 같고 이유가 없다.
+func TestBinary_RejectReasons(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		h := newHarness(t)
+		h.env["APPROVAL_SEND_DECISIONS"] = "true"
+		wanted := `{"kind":"rejected","actor":"person:alice","role":"member",`
+		action := []string{`"action_id":"approval.approve"`, `"action_id":"approval.reject"`}
+		if on {
+			h.env["APPROVAL_REJECT_REASONS"] = "true"
+			wanted += `"refusal":"bad_timing",`
+			action = append(action, `"value":"__VALUE__"`, `"selected_option":{"value":"bad_timing:__VALUE__"}`)
+		}
+		p := h.start(h.env)
+		_, card := p.propose()
+		if strings.Contains(card, "static_select") != on {
+			t.Fatalf("켬 %v: %s", on, card)
+		}
+		body := strings.NewReplacer(action...).Replace(h.approveBody(alice, "__VALUE__"))
+		body = strings.Replace(body, "__VALUE__", buttonValue(t, card), 1)
+		code, got, err := p.send(service.CallerRuntime, "/v1/interactions", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(t, code, got, 200, `{"outcome":"rejected","code":"","approvals":0,"required":0}`)
+		h.waitDecisions(1)
+		p.stop()
+		if len(h.decisions) != 1 || !strings.HasPrefix(h.decisions[0], wanted) {
+			t.Fatalf("켬 %v: 결정 %v", on, h.decisions)
+		}
+	}
 }
 
 const evidenceMark = "evidence-mark-5d1e"

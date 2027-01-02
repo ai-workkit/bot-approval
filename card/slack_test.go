@@ -101,7 +101,7 @@ func allText(m Message) string {
 	return strings.Join(s, "\n")
 }
 
-// 템플릿 1의 화면 전체. 바꾸려면 signature.CardTemplate을 올린다.
+// 템플릿 1의 화면 전체. 바꾸려면 signature에 새 템플릿 번호를 만든다.
 func TestNew_GoldenTemplate1(t *testing.T) {
 	c := newCard(t, def, input())
 	sum, err := c.SHA256()
@@ -139,7 +139,7 @@ func TestNew_GoldenTemplate1(t *testing.T) {
 			section("│ p99가 늘었다"),
 			{Type: "divider"},
 			section("요청자: dev", "필요한 승인 수: 2", "기한: 2027-01-15T10:00:00Z", "카드 해시: "+sum),
-			{Type: "actions", Elements: []Button{
+			{Type: "actions", Elements: []Element{
 				{Type: "button", Text: Text{Type: "plain_text", Text: "승인"}, ActionID: "approval.approve", Value: value},
 				{Type: "button", Text: Text{Type: "plain_text", Text: "거절"}, ActionID: "approval.reject", Value: value},
 			}},
@@ -150,6 +150,83 @@ func TestNew_GoldenTemplate1(t *testing.T) {
 	}
 	if signature.CardTemplate != 1 {
 		t.Fatal("템플릿 번호가 바뀌면 이 고정값도 새로 만듦")
+	}
+}
+
+// reasonCard는 이유를 고르는 템플릿의 카드다.
+func reasonCard(t *testing.T) (signature.Card, string) {
+	t.Helper()
+	c := newCard(t, def, input())
+	c.Template = signature.CardTemplateReasons
+	sum, err := c.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, sum
+}
+
+// 템플릿 2는 카드 해시와 거절하는 자리만 템플릿 1과 다르다. 바꾸려면 signature에 새 템플릿 번호를 만든다.
+func TestNew_GoldenTemplate2(t *testing.T) {
+	c, sum := reasonCard(t)
+	got, err := New(c, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := sum + ":prop-0001"
+	option := func(text, code string) string {
+		return `{"text":{"type":"plain_text","text":"` + text + `","emoji":false},"value":"` + code + ":" + value + `"}`
+	}
+	wantActions := `{"type":"actions","elements":[` +
+		`{"type":"button","text":{"type":"plain_text","text":"승인","emoji":false},"action_id":"approval.approve","value":"` + value + `"},` +
+		`{"type":"static_select","placeholder":{"type":"plain_text","text":"거절(이유 고르기)","emoji":false},"action_id":"approval.reject","options":[` +
+		strings.Join([]string{
+			option("대상이 틀림", "wrong_target"), option("근거가 틀리거나 모자람", "weak_evidence"), option("이미 처리함", "already_done"),
+			option("필요 없음", "not_needed"), option("지금은 안 됨", "bad_timing"), option("그 밖", "other"),
+		}, ",") + `]}]}`
+	last := len(got.Blocks) - 1
+	if actions := toJSON(t, got.Blocks[last]); actions != wantActions {
+		t.Fatalf("메뉴가 바뀜\n got: %s\nwant: %s", actions, wantActions)
+	}
+	one := newCard(t, def, input())
+	oneSum, err := one.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := message(t, def, input())
+	if rest, want := toJSON(t, got.Blocks[:last]), strings.ReplaceAll(toJSON(t, first.Blocks[:last]), oneSum, sum); rest != want || got.Text != first.Text {
+		t.Fatalf("거절하는 자리 밖이 다름\n got: %s\nwant: %s", rest, want)
+	}
+	if signature.CardTemplateReasons != 2 {
+		t.Fatal("템플릿 번호가 바뀌면 이 고정값도 새로 만듦")
+	}
+}
+
+// 가장 긴 ID로도 Slack의 option.value 상한을 지키고, 고른 값에서 이유, 카드, 제안을 그대로 되읽는다.
+func TestNew_ReasonOptionsFitSlack(t *testing.T) {
+	c, sum := reasonCard(t)
+	v := view
+	v.ProposalID = strings.Repeat("p", MaxReasonProposalID)
+	m, err := New(c, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longest := 0
+	for _, o := range m.Blocks[len(m.Blocks)-1].Elements[1].Options {
+		longest = max(longest, len(o.Value))
+		reason, card, id, err := ParseRejectValue(o.Value)
+		if err != nil || card != sum || id != v.ProposalID || o.Value != RejectValue(reason, ButtonValue(card, id)) {
+			t.Errorf("%q: %q %q %q %v", o.Value, reason, card, id, err)
+		}
+		if len(o.Text.Text) > 75 {
+			t.Errorf("항목의 글 %d바이트", len(o.Text.Text))
+		}
+	}
+	if longest != 150 {
+		t.Errorf("가장 긴 값 %d바이트. 상한은 150", longest)
+	}
+	v.ProposalID += "p"
+	if m, err := New(c, v); !errors.Is(err, ErrBadButtonValue) || m.Blocks != nil {
+		t.Errorf("긴 ID: %v", err)
 	}
 }
 
@@ -331,7 +408,7 @@ func TestCheckLimits(t *testing.T) {
 		"블록 51개":     {make([]Block, 51), false},
 		"글 40000바이트": {text(40000), true},
 		"글 40001바이트": {text(40001), false},
-		"버튼 글 포함":    {append(text(40000), Block{Elements: []Button{{Text: Text{Text: "a"}}}}), false},
+		"버튼 글 포함":    {append(text(40000), Block{Elements: []Element{{Text: Text{Text: "a"}}}}), false},
 	} {
 		if err := checkLimits(c.blocks); (err == nil) != c.ok || (!c.ok && !errors.Is(err, ErrTooLarge)) {
 			t.Errorf("%s: %v", name, err)

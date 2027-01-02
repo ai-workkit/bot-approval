@@ -56,6 +56,7 @@ type Config struct {
 	SendDecisions    bool
 	EnvelopeAPI      bool
 	ShowEvidence     bool
+	RejectReasons    bool
 
 	databaseURL, seed, callerKeys, proposalKey secretRef
 }
@@ -78,6 +79,7 @@ var knownKeys = []string{
 	"APPROVAL_PROPOSAL_API_URL", "APPROVAL_PROPOSAL_API_KEY_FILE", "APPROVAL_PROPOSAL_API_KEY_ENV",
 	"APPROVAL_PROPOSAL_API_CA_FILE", "APPROVAL_OUTBOX_DIR", "APPROVAL_OTLP_TRACES_URL",
 	"APPROVAL_SEND_DECISIONS", "APPROVAL_ENVELOPE_API", "APPROVAL_SHOW_EVIDENCE",
+	"APPROVAL_REJECT_REASONS",
 }
 
 // LoadConfig는 환경 변수를 읽고 검사한다. 빈 값은 없는 것으로 본다. 틀린 값은 모두 모아 돌려준다.
@@ -130,6 +132,7 @@ func LoadConfig() (Config, error) {
 		SendDecisions:  enabled("APPROVAL_SEND_DECISIONS"),
 		EnvelopeAPI:    enabled("APPROVAL_ENVELOPE_API"),
 		ShowEvidence:   enabled("APPROVAL_SHOW_EVIDENCE"),
+		RejectReasons:  enabled("APPROVAL_REJECT_REASONS"),
 		seed:           secret("APPROVAL_SEED"),
 		callerKeys:     secret("APPROVAL_CALLER_KEYS"),
 		proposalKey:    secret("APPROVAL_PROPOSAL_API_KEY"),

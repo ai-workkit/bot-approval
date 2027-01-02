@@ -204,20 +204,17 @@ func (s *Signer) card(p approval.Proposal, d ActionDetail) (Card, error) {
 	})
 }
 
-// matchCard는 서명하려는 값으로 다시 만든 카드가 승인자에게 보여 준 카드와 같은지 본다.
-func (s *Signer) matchCard(p approval.Proposal, d ActionDetail) error {
+// shownCard는 서명하려는 값으로 승인자에게 보여 준 카드를 다시 만든다. 보여 준 것과 다르면 approval.ErrCardMismatch다.
+func (s *Signer) shownCard(p approval.Proposal, d ActionDetail) (Card, error) {
 	c, err := s.card(p, d)
 	if err != nil {
-		return err
+		return Card{}, err
 	}
-	sum, err := c.SHA256()
-	if err != nil {
-		return err
+	shown, ok := c.Shown(p.CardSHA256)
+	if !ok {
+		return Card{}, approval.ErrCardMismatch
 	}
-	if sum != p.CardSHA256 {
-		return approval.ErrCardMismatch
-	}
-	return nil
+	return shown, nil
 }
 
 // Issue는 approval.Issuer 구현이다. 사람 승인 수가 찬 제안에만 서명한다.
@@ -237,10 +234,11 @@ func (s *Signer) Issue(rec approval.Record, now time.Time) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.matchCard(rec.Proposal, detail); err != nil {
+	shown, err := s.shownCard(rec.Proposal, detail)
+	if err != nil {
 		return nil, err
 	}
-	return s.issue(rec.Proposal, rec.Approvers, detail, now)
+	return s.issue(rec.Proposal, rec.Approvers, detail, shown.Template, now)
 }
 
 // IssuePolicy는 사람 승인 없이 정책 승인 문서를 발급한다. 승인자는 `policy:<action>@<version>` 하나다.
@@ -256,11 +254,12 @@ func (s *Signer) IssuePolicy(rec approval.Record, now time.Time) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.matchCard(rec.Proposal, detail); err != nil {
+	shown, err := s.shownCard(rec.Proposal, detail)
+	if err != nil {
 		return nil, err
 	}
 	approvers := []string{PolicyApprover(rec.Proposal.Action, detail.TypeVersion)}
-	return s.issue(rec.Proposal, approvers, detail, now)
+	return s.issue(rec.Proposal, approvers, detail, shown.Template, now)
 }
 
 func (s *Signer) detail(rec approval.Record) (ActionDetail, error) {
@@ -274,7 +273,7 @@ func (s *Signer) detail(rec approval.Record) (ActionDetail, error) {
 	return d, nil
 }
 
-func (s *Signer) issue(p approval.Proposal, approvers []string, d ActionDetail, now time.Time) ([]byte, error) {
+func (s *Signer) issue(p approval.Proposal, approvers []string, d ActionDetail, template int64, now time.Time) ([]byte, error) {
 	nonce := make([]byte, 16)
 	if _, err := io.ReadFull(s.random, nonce); err != nil {
 		return nil, errors.New("nonce 생성 실패")
@@ -294,7 +293,7 @@ func (s *Signer) issue(p approval.Proposal, approvers []string, d ActionDetail, 
 		ActionTypeVersion: d.TypeVersion,
 		Params:            d.Params,
 		Attachments:       d.Attachments,
-		CardTemplate:      CardTemplate,
+		CardTemplate:      template,
 		CardSHA256:        p.CardSHA256,
 	})
 }

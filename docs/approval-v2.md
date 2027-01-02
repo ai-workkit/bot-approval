@@ -34,7 +34,7 @@
 | 11 | `action_type_version` | 문자열 | 소문자 16진 16자 | `format` |
 | 12 | `params` | 객체 | 아래 「params」 | `count`, `name`, `duplicate`, `length`, `int_range` |
 | 13 | `attachments` | 객체 배열 | 아래 「attachments」 | `count`, `name`, `duplicate`, `sha256`, `size` |
-| 14 | `card_template` | 정수 | 1 | `unsupported` |
+| 14 | `card_template` | 정수 | 1, 2. 2는 이유를 골라 거절하는 카드이고 `bot-guard`는 아직 1만 받음 | `unsupported` |
 | 15 | `card_sha256` | 문자열 | 소문자 16진 64자. 승인자에게 보여 준 카드의 해시 | `format` |
 
 - 길이는 UTF-8 바이트 수다. UTF-8이 아닌 문자열은 발급하지 않고 검증에서도 거부한다

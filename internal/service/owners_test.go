@@ -104,7 +104,7 @@ func TestOwnerRoles_CloseIssue(t *testing.T) {
 		{"이슈를 읽을 곳이 없음", "issue:1", "issue:1", nil, approval.ErrOwnerUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := signature.Card{Action: signature.CardAction{Params: []signature.CardParam{
+			c := signature.Card{Template: signature.CardTemplate, Action: signature.CardAction{Params: []signature.CardParam{
 				{Name: "issue", Type: "object_ref", Value: signature.StringParam("issue", tc.param)},
 			}}}
 			sum, err := c.SHA256()
@@ -162,7 +162,7 @@ func TestLoadFiles_Owners(t *testing.T) {
 
 // 소유 팀을 찾는 방법을 정하지 않은 액션은 인자가 이슈 액션과 같은 모양이어도 승인되지 않는다.
 func TestOwnerRoles_UnsupportedActionHasNoOwner(t *testing.T) {
-	c := signature.Card{Action: signature.CardAction{Params: []signature.CardParam{
+	c := signature.Card{Template: signature.CardTemplate, Action: signature.CardAction{Params: []signature.CardParam{
 		{Name: "tracker", Type: "enum", Value: signature.StringParam("tracker", "github")},
 		{Name: "container", Type: "string", Value: signature.StringParam("container", "ai-workkit/bot-guard")},
 	}}}
@@ -179,7 +179,7 @@ func TestOwnerRoles_UnsupportedActionHasNoOwner(t *testing.T) {
 
 // 승인 조건을 모르는 버전은 global로 보지 않고 거부한다.
 func TestOwnerRoles_UnknownVersion(t *testing.T) {
-	c := signature.Card{Action: signature.CardAction{Version: "ffffffffffffffff"}}
+	c := signature.Card{Template: signature.CardTemplate, Action: signature.CardAction{Version: "ffffffffffffffff"}}
 	sum, err := c.SHA256()
 	if err != nil {
 		t.Fatal(err)

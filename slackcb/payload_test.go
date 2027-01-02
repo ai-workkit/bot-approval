@@ -11,6 +11,10 @@ var testEvidence = strings.Repeat("ef", 32)
 func TestParseBlockAction(t *testing.T) {
 	rep := func(old, new string) string { return form(strings.Replace(goodPayload, old, new, 1)) }
 	value := `"value":"` + testCard + `:p1"`
+	menu := func(selected string) string {
+		return form(strings.NewReplacer("approval.approve", "approval.reject",
+			value, `"type":"static_select","selected_option":{"text":{"type":"plain_text","text":"x"},"value":"`+selected+`"}`).Replace(goodPayload))
+	}
 	tests := []struct {
 		name    string
 		body    string
@@ -32,6 +36,17 @@ func TestParseBlockAction(t *testing.T) {
 		{"근거를 본 승인", rep(value, `"value":"evidence:`+testEvidence+`:`+testCard+`:p1"`), Click{ProposalID: "p1", CardSHA256: testCard, EvidenceSHA256: testEvidence, Decision: Approve, TeamID: "T1", UserID: "U1", DedupeKey: "A1/T1/U1/approval.approve/1766400000.123456", AppID: "A1"}, false},
 		{"근거를 본 거절", strings.Replace(rep(value, `"value":"evidence:`+testEvidence+`:`+testCard+`:p1"`), "approval.approve", "approval.reject", 1), Click{}, true},
 		{"근거 해시가 짧음", rep(value, `"value":"evidence:abab:`+testCard+`:p1"`), Click{}, true},
+		{"이유를 고른 거절", menu("weak_evidence:" + testCard + ":p1"), Click{ProposalID: "p1", CardSHA256: testCard, Decision: Reject, Reason: "weak_evidence", TeamID: "T1", UserID: "U1", DedupeKey: "A1/T1/U1/approval.reject/1766400000.123456", AppID: "A1"}, false},
+		{"모르는 이유", menu("because:" + testCard + ":p1"), Click{}, true},
+		{"이유가 빈 값", menu(":" + testCard + ":p1"), Click{}, true},
+		{"이유 없이 고른 값", menu(testCard + ":p1"), Click{}, true},
+		{"고른 값에 해시가 없음", menu("other:p1"), Click{}, true},
+		{"고른 값에 제안 ID가 없음", menu("other:" + testCard + ":"), Click{}, true},
+		{"고른 값이 빔", menu(""), Click{}, true},
+		{"메뉴로 승인", strings.Replace(menu("other:"+testCard+":p1"), "approval.reject", "approval.approve", 1), Click{}, true},
+		{"메뉴로 카드 값 승인", strings.Replace(menu(testCard+":p1"), "approval.reject", "approval.approve", 1), Click{}, true},
+		{"버튼 값에 적은 이유", strings.Replace(rep(value, `"value":"other:`+testCard+`:p1"`), "approval.approve", "approval.reject", 1), Click{}, true},
+		{"버튼 값과 고른 값이 함께 옴", strings.Replace(rep(value, value+`,"selected_option":{"value":"other:`+testCard+`:p1"}`), "approval.approve", "approval.reject", 1), Click{}, true},
 		{"user.id 없음", rep(`"user":{"id":"U1",`, `"user":{`), Click{}, true},
 		{"action_ts 없음", rep(`,"action_ts":"1766400000.123456"`, ``), Click{}, true},
 		{"api_app_id 없음", rep(`"api_app_id":"A1",`, ``), Click{}, true},

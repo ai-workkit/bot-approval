@@ -133,6 +133,9 @@ func toRun(e approval.Event, version string) record.Run {
 		}
 	case approval.EventRejected:
 		attrs[record.ApprovalStatus] = "rejected"
+		if e.Reason != "" {
+			attrs[attrRefusal] = e.Reason
+		}
 	case approval.EventRefused:
 		attrs[record.Category] = "refused"
 		if errors.Is(e.Err, approval.ErrExpired) {

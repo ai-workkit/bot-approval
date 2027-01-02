@@ -79,6 +79,7 @@ type Deps struct {
 	Delivery   Delivery
 	Envelopes  approval.EnvelopeStore // States와 같은 DB. nil이면 조회 API가 없고 게시기가 실행하는 액션을 켤 수 없다
 	Evidence   EvidenceSource         // nil이면 근거를 보이지 않고 첫 클릭에 승인한다
+	Reasons    bool                   // 새로 접수하는 제안의 카드에서 이유를 골라 거절한다
 	Log        *slog.Logger
 	Now        func() time.Time // nil이면 time.Now
 	Decided    func()           // 결정이 저장됐을 수 있을 때 부른다. nil이면 부르지 않음
@@ -312,6 +313,7 @@ func (s *server) propose(r *http.Request, body []byte, e *entry) (int, any) {
 	case err != nil:
 		return sourceError(e, err)
 	}
+	c.Template = s.cardTemplate(p, policy)
 	sum, err := c.SHA256()
 	if err != nil {
 		return fail(e, http.StatusUnprocessableEntity, codeInvalidProposal, err)
@@ -355,18 +357,30 @@ func (s *server) propose(r *http.Request, body []byte, e *entry) (int, any) {
 			return fail(e, http.StatusServiceUnavailable, codeStoreUnavailable, err)
 		}
 	}
-	// 접수 때 확정한 조건으로 같은 카드를 다시 만든다.
-	p.Required, p.ExpiresAt = rec.Proposal.Required, rec.Proposal.ExpiresAt
+	// 접수 때 확정한 조건으로 같은 카드를 다시 만든다. 그 뒤에 Reasons가 바뀌었어도 카드는 접수 때의 것이다.
+	p.Required, p.ExpiresAt, p.CardSHA256 = rec.Proposal.Required, rec.Proposal.ExpiresAt, rec.Proposal.CardSHA256
+	c, ok = c.Shown(p.CardSHA256)
+	if !ok {
+		return fail(e, http.StatusConflict, codeProposalConflict, nil)
+	}
 	msg, err := s.message(c, p)
 	if err != nil {
 		return messageError(e, err)
 	}
 	e.approvals, e.required = len(rec.Approvers), p.Required
-	if rec.Claimed || rec.Rejected || !s.Now().Before(rec.Proposal.ExpiresAt) || rec.Proposal.CardSHA256 != sum {
+	if rec.Claimed || rec.Rejected || !s.Now().Before(rec.Proposal.ExpiresAt) {
 		return fail(e, http.StatusConflict, codeProposalConflict, nil)
 	}
 	e.outcome = "repeated"
 	return s.accepted(ctx, e, http.StatusOK, p, c, msg)
+}
+
+// cardTemplate은 새로 접수하는 카드의 템플릿이다. 메뉴에 담을 수 없는 긴 ID의 제안은 거절 버튼을 쓴다.
+func (s *server) cardTemplate(p approval.Proposal, policy bool) int64 {
+	if s.Reasons && !policy && len(p.ID) <= card.MaxReasonProposalID {
+		return signature.CardTemplateReasons
+	}
+	return signature.CardTemplate
 }
 
 func (s *server) message(c signature.Card, p approval.Proposal) (card.Message, error) {

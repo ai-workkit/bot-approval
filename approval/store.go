@@ -28,8 +28,8 @@ type Store interface {
 	// 같은 승인자가 있으면 ErrDuplicateClick. 아니면 승인자와 role을 더하고 승인 수가 Required 이상이면
 	// Claimed를 참으로 바꾸고 claimed=true를 돌려준다.
 	AddApproval(ctx context.Context, id, approver, role string, at time.Time) (approvals int, claimed bool, err error)
-	// Reject는 원자적으로: 선점됐으면 ErrAlreadyExecuted. 이미 거절됐으면 nil(첫 거절자와 역할 유지).
-	Reject(ctx context.Context, id, approver, role string, at time.Time) error
+	// Reject는 원자적으로: 선점됐으면 ErrAlreadyExecuted. 이미 거절됐으면 nil(첫 거절자, 역할, 이유 유지).
+	Reject(ctx context.Context, id, approver, role, reason string, at time.Time) error
 	// Finish는 선점한 실행의 결과를 적는다. 선점 전이거나 이미 Finished면 오류.
 	Finish(ctx context.Context, id string, runErr error, at time.Time) error
 }

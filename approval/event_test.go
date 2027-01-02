@@ -156,6 +156,20 @@ func TestEvents_Reject(t *testing.T) {
 	}
 }
 
+// 첫 거절의 이유만 남는다. 저장소도 첫 거절을 그대로 둔다.
+func TestEvents_RejectReason(t *testing.T) {
+	g, _, rec := eventGate(t, 2, nil)
+	for _, reason := range []string{"wrong_target", "other"} {
+		if err := g.RejectWithReason(ctx, "p1", "lead-a", reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantKinds(t, rec, EventProposed, EventRejected, EventRejected)
+	if first, again := rec.events[1].Reason, rec.events[2].Reason; first != "wrong_target" || again != "" {
+		t.Fatalf("이유 %q %q", first, again)
+	}
+}
+
 func TestEvents_RejectNotAllowed(t *testing.T) {
 	g, _, rec := eventGate(t, 1, nil)
 	if err := g.Reject(ctx, "p1", "stranger"); !errors.Is(err, ErrNotAllowed) {
